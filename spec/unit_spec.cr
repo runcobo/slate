@@ -36,6 +36,13 @@ module QueueUnitSpec
     discard_on KeyError
   end
 
+  class ProcWaitJob < Slate::Job
+    retry_on SlowError, attempts: 4, wait: ->(attempt : Int32) { (attempt ** 2).seconds }
+
+    def perform
+    end
+  end
+
   class KeyedJob < Slate::Job
     unique key: ->(user_id : Int64) { "user:#{user_id}" }
 
@@ -82,8 +89,9 @@ describe Slate::Job do
     QueueUnitSpec::RulesJob.__discard?(KeyError.new).should be_false
     QueueUnitSpec::ChildRulesJob.__discard?(KeyError.new).should be_true
     QueueUnitSpec::ChildRulesJob.__discard?(QueueUnitSpec::GoneError.new).should be_true
-    QueueUnitSpec::ChildRulesJob.__retry_rule(QueueUnitSpec::SlowError.new).should eq({9, 3.seconds})
-    QueueUnitSpec::ChildRulesJob.__retry_rule(Exception.new).should be_nil
+    QueueUnitSpec::ChildRulesJob.__retry_rule(QueueUnitSpec::SlowError.new, 1).should eq({9, 3.seconds})
+    QueueUnitSpec::ChildRulesJob.__retry_rule(Exception.new, 1).should be_nil
+    QueueUnitSpec::ProcWaitJob.__retry_rule(QueueUnitSpec::SlowError.new, 3).should eq({4, 9.seconds})
   end
 
   it "asks for another run with retry_job, keeping the cause" do

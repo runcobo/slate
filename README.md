@@ -58,7 +58,8 @@ The class gets `enqueue`, `set`, `enqueue_all` and `perform_now` with the same p
 | `priority n` | Lower runs first within a queue | `0` |
 | `retry n, backoff: ->(attempt : Int32) { … }` | Retries after an error, and the wait before each | 3, from 15 seconds doubling up to an hour, with jitter |
 | `discard_on ErrorClass, …` | Drop the job without retrying | |
-| `retry_on ErrorClass, …, attempts: n, wait: span` | Runs in total and wait for these errors, instead of `retry` | |
+| `retry_on ErrorClass, …, attempts: n, wait: span` | Runs in total and wait for these errors, instead of `retry`; `wait` can also be `->(attempt : Int32) { … }` | |
+| `retry_on … do \|error, arguments\| … end` | Also runs the block on the job after the last run; the job then ends as `finished` | |
 | `job_name "name"` | The name stored with each job | The class name |
 
 Inside `perform`, `attempt` is the run number (1 for the first), and `job_id`, `queue_name` and `enqueued_at` describe the job. `retry_job(wait, reason, cause: error)` ends the run and runs the job again after `wait`, whatever its retry settings; the run still counts toward `attempt`, so check it to stop:
@@ -69,6 +70,19 @@ def perform(order_id : Int64)
   retry_job(30.seconds, "payment pending") if response.pending? && attempt < 20
 end
 ```
+
+When the last run fails, a block given to `retry_on` decides what happens instead of `on_failed`, for example marking a record as failed. It runs on the job, so it can use the job's dependencies and `attempt`, and gets the error and the job's arguments, with the names of `perform`'s parameters:
+
+```crystal
+retry_on Upstream::Error, attempts: 3, wait: ->(attempt : Int32) { (attempt ** 4 + 2).seconds } do |error, arguments|
+  queries.fail_task(id: arguments.task_id, message: error.message)
+end
+
+def perform(task_id : Int64)
+end
+```
+
+If the block raises, the job fails with the original error and `on_failed` is called.
 
 Jobs are found by the stored name when they run, so renaming a class with jobs still queued needs `job_name "Old::ClassName"`. For the same reason a job class can't be `private`.
 
@@ -201,7 +215,7 @@ end
 | It raises with no retries left | `failed`, and the worker's `on_failed` is called |
 | It raises a `discard_on` error | `discarded`, and `on_failed` is called |
 | It calls `retry_job` | `scheduled` again after the given wait |
-| The worker stops gracefully | Jobs still running after `shutdown_timeout` go back to `ready`, without counting the run |
+| The worker stops gracefully | Jobs still running after `shutdown_timeout` get `on_interrupted`, then go back to `ready`, without counting the run |
 | The worker process dies | After `dead_after` without heartbeats, another worker puts its jobs back to `ready`; one that has used its last run is `failed` instead |
 
 Failed and discarded jobs are deleted after `retain_failed`. Every worker process does this upkeep; it is safe to run more than once.
@@ -247,6 +261,26 @@ end
 - `around_perform` wraps each run; an error raised there counts as the job's, so it can also turn an error into `job.retry_job(...)`.
 - `on_failed` runs when a job fails for the last time or is discarded; `job` is nil when no class has the stored name.
 - `on_shutdown` runs at shutdown after waiting for running jobs, before the ones still running are put back.
+
+A job that holds something while it runs, such as a row it marked as taken, releases it in `on_interrupted`. The worker calls it on each run still going when `shutdown_timeout` ends, before putting the job back, so the next run can take the row again:
+
+```crystal
+class Media::TranscodeJob < Blog::Job
+  @video_id : Int64? = nil
+
+  def perform(video_id : Int64)
+    @video_id = video_id
+    queries.start_transcode(id: video_id)
+    # ...
+  end
+
+  def on_interrupted : Nil
+    @video_id.try { |id| queries.release_transcode(id: id) }
+  end
+end
+```
+
+The run's fiber may still be going while `on_interrupted` runs; errors raised in it are logged and ignored.
 
 ## Run inside the web process
 
