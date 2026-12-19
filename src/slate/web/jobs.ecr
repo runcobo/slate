@@ -38,10 +38,18 @@
   </table></div>
   <nav class="pager" aria-label="Pages">
     <span class="muted"><%= number(listing.start + 1) %>–<%= number(listing.start + jobs.size) %> of <%= number(listing.total) %></span>
-    <div class="actions">
-      <% if listing.newer? %><a class="btn" href="<%= h(page_url(page, filter, "after", jobs.first.id)) %>">Newer</a><% else %><span class="btn" aria-disabled="true" style="opacity:.45;cursor:default">Newer</span><% end %>
-      <% if listing.older? %><a class="btn" href="<%= h(page_url(page, filter, "before", jobs.last.id)) %>">Older</a><% else %><span class="btn" aria-disabled="true" style="opacity:.45;cursor:default">Older</span><% end %>
+    <% if listing.pages > 1 %>
+    <div class="pages">
+      <% if listing.page > 1 %><a class="btn" href="<%= h(page_url(page, filter, "page", listing.page - 1)) %>" rel="prev">Previous</a><% else %><span class="btn off" aria-disabled="true">Previous</span><% end %>
+      <% page_window(listing.page, listing.pages).each do |number| %><% if number.nil? %><span class="gap" aria-hidden="true">…</span><% elsif number == listing.page %><span class="btn current" aria-current="page"><%= number %></span><% else %><a class="btn" href="<%= h(page_url(page, filter, "page", number)) %>"><%= number %></a><% end %><% end %>
+      <% if listing.page < listing.pages %><a class="btn" href="<%= h(page_url(page, filter, "page", listing.page + 1)) %>" rel="next">Next</a><% else %><span class="btn off" aria-disabled="true">Next</span><% end %>
+      <form class="jump" method="get" action="<%= h(url(page)) %>">
+        <% filter.params.each do |(name, value)| %><input type="hidden" name="<%= name %>" value="<%= h(value) %>"><% end %>
+        <label>Page <input name="page" type="number" min="1" max="<%= listing.pages %>" value="<%= listing.page %>" aria-label="Page number"> of <%= listing.pages %></label>
+        <button class="btn" type="submit">Go</button>
+      </form>
     </div>
+    <% end %>
   </nav>
   <% end %>
 </section>

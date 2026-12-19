@@ -353,7 +353,7 @@ SELECT id, description, sealed_at, failed_at, finished_at FROM slate_batches ORD
 
 ## Dashboard
 
-`Slate::Web` is a dashboard for the same tables: counts per state, a live chart of finished and failed jobs, the last seven days, queues with their latency, worker processes and what they run, retries, scheduled and dead jobs, recurring jobs and batches. Failed jobs can be retried, and scheduled ones run now or discarded, from the page.
+`Slate::Web` is a dashboard for the same tables: counts per state, a live chart of finished and failed jobs, the last seven days, queues with their latency, worker processes and what they run, retries, scheduled and dead jobs, recurring jobs and batches. Lists show 50 jobs a page, with page numbers, and can be searched by job class, queue, error message, arguments or job id. Failed jobs can be retried, and scheduled ones run now or discarded, from the page.
 
 It is an `HTTP::Handler` that answers under one path and passes every other request on, so any `HTTP::Server` can mount it. Require it on its own:
 
@@ -382,7 +382,7 @@ It is closed by default: with no username and password, and no block, every page
 Slate::Web.new(store, path: "/jobs") { |context| admin?(context.request) }
 ```
 
-Buttons send a `POST`, which is refused unless its `Origin` (or `Referer`) is the page's own host. `location:` sets the time zone for the times shown and for the days in the history chart; it defaults to the process's local zone. The history counts the jobs still in the table, so it reaches back as far as `prune` keeps them.
+Buttons send a `POST`, which is refused unless its `Origin` (or `Referer`) is the page's own host. `location:` sets the time zone for the times shown and for the days in the history chart; it defaults to the process's local zone. `refresh:` is how often the dashboard updates by default (5 seconds; `nil` for not at all), and each viewer can change it on the page. The history counts the jobs still in the table, so it reaches back as far as `prune` keeps them.
 
 ## Develop
 

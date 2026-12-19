@@ -48,14 +48,10 @@ module Slate
       end
     end
 
-    # One page of a list: its jobs, how many jobs match in all, and where the page starts.
-    record Listing, jobs : Array(Job), total : Int64, start : Int64 do
-      def newer? : Bool
-        start > 0
-      end
-
-      def older? : Bool
-        start + jobs.size < total
+    # One page of a list: its jobs, how many jobs match in all, and which page it is.
+    record Listing, jobs : Array(Job), total : Int64, page : Int32, pages : Int32 do
+      def start : Int64
+        (page - 1).to_i64 * PAGE
       end
     end
 
@@ -104,9 +100,12 @@ module Slate
     @authorize : (HTTP::Server::Context -> Bool)?
 
     # `source` is a database or crsql `Queries` opened on one. `location` sets the time
-    # zone of the times shown and of the days in the history chart.
+    # zone of the times shown and of the days in the history chart. `refresh` is how
+    # often the dashboard updates by default (nil: not by itself); each viewer can
+    # change it on the page.
     def initialize(source, *, path : String = "/jobs", @username : String? = nil, @password : String? = nil,
-                   @location : Time::Location = Time::Location.local, &authorize : HTTP::Server::Context -> Bool)
+                   @location : Time::Location = Time::Location.local, @refresh : Time::Span? = 5.seconds,
+                   &authorize : HTTP::Server::Context -> Bool)
       @authorize = authorize
       @db = Web.database(source)
       @store = Store.for(@db)
@@ -117,7 +116,7 @@ module Slate
 
     # :ditto:
     def initialize(source, *, path : String = "/jobs", @username : String? = nil, @password : String? = nil,
-                   @location : Time::Location = Time::Location.local)
+                   @location : Time::Location = Time::Location.local, @refresh : Time::Span? = 5.seconds)
       @db = Web.database(source)
       @store = Store.for(@db)
       @admin = Admin.new(@db, IO::Memory.new)
@@ -270,7 +269,7 @@ module Slate
       end
       filter = Filter.from(params)
       filter = filter.copy_with(queue: "") if fixed_queue
-      listing = listing(where, args, filter, params["before"]?.try(&.to_i64?), params["after"]?.try(&.to_i64?))
+      listing = listing(where, args, filter, params["page"]?.try(&.to_i?) || 1)
       queues = fixed_queue ? [] of String : queue_names(where, args)
       back = context.request.resource
       html(context, title, tab) { |io| job_list(io, title, page, listing, actions, filter, queues, back) }
@@ -341,20 +340,16 @@ module Slate
         .map { |row| Job.new(*row) }
     end
 
-    # One page of the jobs matching `where` and `filter`, newest first: the page after
-    # (older than) `before`, the page before (newer than) `after`, or the newest.
-    def listing(where : String, args : Array(DB::Any), filter : Filter, before : Int64? = nil, after : Int64? = nil) : Listing
+    # Page `page` (from 1) of the jobs matching `where` and `filter`, newest first. A
+    # page past the end shows the last one.
+    def listing(where : String, args : Array(DB::Any), filter : Filter, page : Int32 = 1) : Listing
       where, args = filtered(where, args, filter)
       total = count(where, args)
-      rows = if after
-               @store.all(@db, "SELECT #{COLUMNS} FROM slate_jobs WHERE #{where} AND id > ? ORDER BY id ASC LIMIT #{PAGE}",
-                 args + ([after] of DB::Any), TYPES).reverse
-             else
-               jobs(where, args, before)
-             end
-      jobs = rows.map { |row| row.is_a?(Job) ? row : Job.new(*row) }
-      start = jobs.empty? ? (before ? total : 0_i64) : count("#{where} AND id > ?", args + ([jobs.first.id] of DB::Any))
-      Listing.new(jobs, total, start)
+      pages = {((total + PAGE - 1) // PAGE).to_i32, 1}.max
+      page = page.clamp(1, pages)
+      jobs = @store.all(@db, "SELECT #{COLUMNS} FROM slate_jobs WHERE #{where} ORDER BY id DESC LIMIT #{PAGE} OFFSET #{(page - 1) * PAGE}",
+        args, TYPES).map { |row| Job.new(*row) }
+      Listing.new(jobs, total, page, pages)
     end
 
     private def filtered(where : String, args : Array(DB::Any), filter : Filter) : {String, Array(DB::Any)}
@@ -452,10 +447,22 @@ module Slate
       part.empty? ? (@path.empty? ? "/" : @path) : "#{@path}/#{part}"
     end
 
+    # The page numbers to show around `page`: the first, the last, two either side, and
+    # nil where numbers are left out.
+    private def page_window(page : Int32, pages : Int32) : Array(Int32?)
+      shown = ([1, pages] + (page - 2..page + 2).to_a).select { |n| 1 <= n <= pages }.uniq.sort
+      window = [] of Int32?
+      shown.each_with_index do |n, index|
+        window << nil if index > 0 && n - shown[index - 1] > 1
+        window << n
+      end
+      window
+    end
+
     # A list page's address with its filter and one more parameter, such as before=42.
     private def page_url(page : String, filter : Filter, key : String? = nil, value = nil) : String
       pairs = filter.params
-      pairs << {key, value.to_s} if key
+      pairs << {key, value.to_s} if key && !(key == "page" && value == 1)
       return url(page) if pairs.empty?
       "#{url(page)}?#{URI::Params.build { |form| pairs.each { |(name, text)| form.add(name, text) } }}"
     end
@@ -512,6 +519,7 @@ module Slate
     end
 
     private def dashboard(io : IO, totals : Totals) : Nil
+      refresh = @refresh.try(&.total_seconds.to_i) || 0
       history = self.history
       queues = queue_list
       processes = self.processes

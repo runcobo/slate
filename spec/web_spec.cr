@@ -129,11 +129,12 @@ describe Slate::Web do
 
     first = web_request(web, "GET", "/jobs/dead", headers: signed_in).body
     first.should contain("1–50 of 60")
-    first.should contain("/jobs/dead?before=#{ids[10]}")
-    older = web_request(web, "GET", "/jobs/dead?before=#{ids[10]}", headers: signed_in).body
-    older.should contain("51–60 of 60")
-    older.should contain("/jobs/dead?after=#{ids[9]}")
-    web_request(web, "GET", "/jobs/dead?after=#{ids[9]}", headers: signed_in).body.should contain("1–50 of 60")
+    first.should contain(%(href="/jobs/dead?page=2"))
+    second = web_request(web, "GET", "/jobs/dead?page=2", headers: signed_in).body
+    second.should contain("51–60 of 60")
+    second.should contain(%(aria-current="page">2<))
+    web_request(web, "GET", "/jobs/dead?page=99", headers: signed_in).body.should contain("51–60 of 60")
+    web_request(web, "GET", "/jobs/dead?error=used&page=2", headers: signed_in).body.should contain("51–59 of 59")
 
     found = web_request(web, "GET", "/jobs/dead?error=Timed", headers: signed_in).body
     found.should contain("1–1 of 1")

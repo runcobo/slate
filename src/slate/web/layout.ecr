@@ -81,6 +81,16 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:10px 28px;margin:0}
 dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
 pre{margin:0;padding:16px 20px;background:var(--faint);overflow-x:auto;font-size:12.5px;line-height:1.6}
 .pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 20px;border-top:1px solid var(--line)}
+.pages{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pages .btn{min-width:34px;padding:0 10px}
+.btn.current{background:var(--accent);border-color:var(--accent);color:#fff;cursor:default}
+.btn.off{opacity:.45;cursor:default}
+.gap{color:var(--muted);padding:0 2px}
+.jump{display:flex;align-items:center;gap:6px;margin-left:8px;font-size:13px;color:var(--muted)}
+.jump label{display:flex;align-items:center;gap:6px}
+.jump input{width:64px;height:34px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--panel);color:var(--ink);font:inherit;font-size:13px}
+.live-ctl{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted)}
+.live-ctl select{height:30px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--panel);color:var(--ink);font:inherit;font-size:12.5px}
 .filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
 .filters label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted);flex:1 1 160px}
 .filters label.short{flex:0 1 110px}

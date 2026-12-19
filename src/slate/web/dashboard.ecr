@@ -1,6 +1,12 @@
 <div class="head">
   <div><h1>Dashboard</h1><p class="sub">Jobs in the last 24 hours and what is waiting now.</p></div>
-  <span class="live" id="live-state"><i></i><span>Live · every 5s</span></span>
+  <div class="live-ctl">
+    <span class="live" id="live-state"><i></i><span>Live</span></span>
+    <label for="live-every">Refresh</label>
+    <select id="live-every">
+      <% (([0, 2, 5, 10, 30] + [refresh]).uniq.sort).each do |seconds| %><option value="<%= seconds %>"<%= seconds == refresh ? " selected" : "" %>><%= seconds == 0 ? "Off" : "Every #{seconds}s" %></option><% end %>
+    </select>
+  </div>
 </div>
 <div class="stats">
   <div class="stat"><span><i class="dot ok"></i>Finished · 24h</span><b data-total="finished"><%= number(totals.finished) %></b></div>
@@ -22,7 +28,7 @@
         <polyline id="live-finished" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linejoin="round" points=""/>
         <polyline id="live-failed" fill="none" stroke="var(--bad)" stroke-width="2" stroke-linejoin="round" points=""/>
       </svg>
-      <div class="legend" style="justify-content:space-between;margin-top:6px"><span>5 minutes ago</span><span id="live-max">peak –</span><span>now</span></div>
+      <div class="legend" style="justify-content:space-between;margin-top:6px"><span id="live-from">Last 60 updates</span><span id="live-max">peak –</span><span>now</span></div>
     </div>
   </section>
   <section class="card">
@@ -93,30 +99,49 @@
     $("live-max").textContent = "peak " + top.toFixed(top < 10 ? 1 : 0) + "/s";
   };
   let timer;
+  const state = (on, text) => {
+    $("live-state").className = on ? "live" : "live off";
+    $("live-state").lastElementChild.textContent = text;
+  };
   const tick = () => {
     if (!$("live")) return clearInterval(timer);
     if (document.hidden) return;
     fetch(url + "?since=" + since, {headers: {Accept: "application/json"}, credentials: "same-origin"})
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then((data) => {
-        const seconds = Math.max((data.now - since) / 1000, 1);
+        const seconds = (data.now - since) / 1000;
         since = data.now;
-        points.push([data.finished / seconds, data.failed / seconds]);
-        if (points.length > keep) points.shift();
-        draw();
+        if (seconds >= 1) {
+          points.push([data.finished / seconds, data.failed / seconds]);
+          if (points.length > keep) points.shift();
+          draw();
+        }
         for (const key of Object.keys(data.totals)) {
           const el = document.querySelector('[data-total="' + key + '"]');
           if (el) el.textContent = data.totals[key].toLocaleString();
         }
-        $("live-state").className = "live";
-        $("live-state").lastElementChild.textContent = "Live · every 5s";
+        state(true, "Live");
       })
-      .catch(() => {
-        $("live-state").className = "live off";
-        $("live-state").lastElementChild.textContent = "Paused: no answer";
-      });
+      .catch(() => state(false, "Paused: no answer"));
   };
-  tick();
-  timer = setInterval(tick, 5000);
+  const every = $("live-every");
+  const start = () => {
+    clearInterval(timer);
+    const seconds = Number(every.value);
+    $("live-from").textContent = seconds ? "Last " + Math.round(seconds * keep / 60) + " min" : "Not updating";
+    if (!seconds) return state(false, "Paused");
+    since = Date.now();
+    tick();
+    timer = setInterval(tick, seconds * 1000);
+  };
+  try {
+    const saved = localStorage.getItem("slate.refresh");
+    if (saved !== null && [...every.options].some((o) => o.value === saved)) every.value = saved;
+  } catch (e) {}
+  every.addEventListener("change", () => {
+    try { localStorage.setItem("slate.refresh", every.value); } catch (e) {}
+    start();
+  });
+  start();
 }
 </script>
