@@ -93,7 +93,8 @@ module Slate
 
     # :nodoc:
     # Runs the block of a `retry_on` that matches `error`; false when none has a block.
-    def __retries_exhausted(error : Exception) : Bool
+    # `arguments` is the job's stored JSON.
+    def __retries_exhausted(error : Exception, arguments : String) : Bool
       false
     end
 
@@ -171,13 +172,14 @@ module Slate
     # proc that takes the run that raised (1 for the first) and returns the span:
     # `wait: ->(attempt : Int32) { (attempt ** 2).seconds }`.
     #
-    # With a block, the block runs on the job when the last run raises, with the error,
-    # and the job ends as `finished` instead of `failed`, as `retry_on` with a block does
-    # in Active Job. If the block raises, the job fails with the original error.
+    # With a block, the block runs on the job when the last run raises, with the error
+    # and the job's arguments (the `Arguments` of `perform`), and the job ends as
+    # `finished` instead of `failed`, as `retry_on` with a block does in Active Job. If
+    # the block raises, the job fails with the original error.
     #
     # ```
-    # retry_on Upstream::Error, attempts: 3 do |error|
-    #   mark_task_failed(error.message)
+    # retry_on Upstream::Error, attempts: 3 do |error, arguments|
+    #   mark_task_failed(arguments.task_id, error.message)
     # end
     # ```
     macro retry_on(*classes, attempts, wait = nil, &block)
@@ -199,14 +201,17 @@ module Slate
       end
 
       {% if block %}
-        {% if block.args.size > 1 %}
-          {% raise "retry_on block takes at most one parameter, the error" %}
+        {% if block.args.size > 2 %}
+          {% raise "retry_on block takes at most two parameters: the error and the job's arguments" %}
         {% end %}
-        def __retries_exhausted(error : Exception) : Bool
+        def __retries_exhausted(error : Exception, arguments : String) : Bool
           {% for klass in classes %}
             if error.is_a?({{klass}})
-              {% if block.args.size == 1 %}
+              {% if block.args.size >= 1 %}
                 {{block.args[0].id}} = error.as({{klass}})
+              {% end %}
+              {% if block.args.size == 2 %}
+                {{block.args[1].id}} = Arguments.from_json(arguments)
               {% end %}
               {{block.body}}
               return true

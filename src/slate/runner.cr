@@ -475,7 +475,7 @@ module Slate
     # Runs the matching `retry_on` block after the last run; the job then counts as
     # finished. False when there is no block or the block raised.
     private def handled_exhaustion?(job : Job, claimed : Claimed, error : Exception) : Bool
-      return false unless job.__retries_exhausted(error)
+      return false unless job.__retries_exhausted(error, claimed.arguments)
       finished = attempt("finish_job") do
         @store.finish_job(@db, claimed.id, process_id.not_nil!, Time.utc)
       end

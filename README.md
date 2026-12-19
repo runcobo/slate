@@ -59,7 +59,7 @@ The class gets `enqueue`, `set`, `enqueue_all` and `perform_now` with the same p
 | `retry n, backoff: ->(attempt : Int32) { … }` | Retries after an error, and the wait before each | 3, from 15 seconds doubling up to an hour, with jitter |
 | `discard_on ErrorClass, …` | Drop the job without retrying | |
 | `retry_on ErrorClass, …, attempts: n, wait: span` | Runs in total and wait for these errors, instead of `retry`; `wait` can also be `->(attempt : Int32) { … }` | |
-| `retry_on … do \|error\| … end` | Also runs the block on the job after the last run; the job then ends as `finished` | |
+| `retry_on … do \|error, arguments\| … end` | Also runs the block on the job after the last run; the job then ends as `finished` | |
 | `job_name "name"` | The name stored with each job | The class name |
 
 Inside `perform`, `attempt` is the run number (1 for the first), and `job_id`, `queue_name` and `enqueued_at` describe the job. `retry_job(wait, reason, cause: error)` ends the run and runs the job again after `wait`, whatever its retry settings; the run still counts toward `attempt`, so check it to stop:
@@ -71,11 +71,14 @@ def perform(order_id : Int64)
 end
 ```
 
-When the last run fails, a block given to `retry_on` decides what happens instead of `on_failed`, for example marking a record as failed. It runs on the job, so it can use the job's dependencies and `attempt`:
+When the last run fails, a block given to `retry_on` decides what happens instead of `on_failed`, for example marking a record as failed. It runs on the job, so it can use the job's dependencies and `attempt`, and gets the error and the job's arguments, with the names of `perform`'s parameters:
 
 ```crystal
-retry_on Upstream::Error, attempts: 3, wait: ->(attempt : Int32) { (attempt ** 4 + 2).seconds } do |error|
-  queries.fail_task(id: task_id, message: error.message)
+retry_on Upstream::Error, attempts: 3, wait: ->(attempt : Int32) { (attempt ** 4 + 2).seconds } do |error, arguments|
+  queries.fail_task(id: arguments.task_id, message: error.message)
+end
+
+def perform(task_id : Int64)
 end
 ```
 

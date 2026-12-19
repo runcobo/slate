@@ -84,11 +84,11 @@ module QueueSpec
 
   class RetryOnBlockJob < Slate::Job
     retry 0
-    retry_on FlakyError, attempts: 2, wait: ->(attempt : Int32) { 0.seconds } do |error|
-      QueueSpec.log << "exhausted:#{error.message}:#{attempt}"
+    retry_on FlakyError, attempts: 2, wait: ->(attempt : Int32) { 0.seconds } do |error, arguments|
+      QueueSpec.log << "exhausted:#{error.message}:#{arguments.label}:#{attempt}"
     end
 
-    def perform
+    def perform(label : String)
       QueueSpec.log << "retry_on_block:#{attempt}"
       raise FlakyError.new("again")
     end
@@ -241,9 +241,9 @@ describe "Slate" do
 
   it "runs the retry_on block after the last run and finishes the job" do
     worker = QueueSpec::Worker.new
-    QueueSpec::RetryOnBlockJob.enqueue(TEST_DB)
+    QueueSpec::RetryOnBlockJob.enqueue(TEST_DB, label: "r")
     Slate::Testing.perform_enqueued(TEST_DB, worker, include_scheduled: true)
-    QueueSpec.log.should eq(["retry_on_block:1", "retry_on_block:2", "exhausted:again:2"])
+    QueueSpec.log.should eq(["retry_on_block:1", "retry_on_block:2", "exhausted:again:r:2"])
     job_rows.map { |row| {row[0], row[1], row[2]} }.should eq([{"QueueSpec::RetryOnBlockJob", "finished", 2_i64}])
     worker.failures.should be_empty
   end
