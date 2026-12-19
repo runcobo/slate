@@ -39,6 +39,9 @@ describe Slate::Admin do
     admin("discard", ids[1].to_s).should eq("Discarded 1 job\n")
     TEST_DB.exec "UPDATE slate_jobs SET finished_at = #{ph[0]} WHERE status = 'discarded'", old
     admin("prune", "--older-than", "1d").should eq("Deleted 1 jobs and 0 batches\n")
+    admin("discard", ids[2].to_s).should eq("Discarded 1 job\n")
+    admin("delete", ids[2].to_s).should eq("Deleted 1 job\n")
+    admin("delete", "--all").should eq("Deleted 0 jobs\n")
 
     expect_raises(ArgumentError, "Job ids are numbers") { admin("retry", "x") }
     expect_raises(ArgumentError, "Usage") { admin("unknown") }

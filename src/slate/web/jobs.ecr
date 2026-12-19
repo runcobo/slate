@@ -1,11 +1,14 @@
 <div class="head">
   <div><h1><%= h(title) %></h1><p class="sub"><%= {"Retries" => "Jobs that failed and wait for their next attempt.", "Scheduled" => "Jobs set to run later.", "Dead" => "Jobs that failed on their last attempt or were discarded."}[title]? || "Jobs ready to run, newest first." %></p></div>
-  <% if actions.includes?("retry") && !jobs.empty? %>
-  <form method="post" action="<%= h(url("jobs/retry")) %>" class="inline" onsubmit="return confirm('<%= filter.any? ? "Retry the #{jobs.size} jobs on this page?" : "Retry every failed and discarded job?" %>')">
-    <% if filter.any? %><% jobs.each do |job| %><input type="hidden" name="id" value="<%= job.id %>"><% end %><% else %><input type="hidden" name="all" value="1"><% end %>
-    <input type="hidden" name="back" value="<%= h(back) %>">
-    <button class="btn primary" type="submit"><%= filter.any? ? "Retry these #{jobs.size}" : "Retry all" %></button>
-  </form>
+  <% if actions.includes?("retry") && !jobs.empty? && !filter.any? %>
+  <div class="actions">
+    <% {"retry" => "Retry every failed and discarded job?", "delete" => "Delete every failed and discarded job? This can't be undone."}.each do |action, question| %><% next unless actions.includes?(action) %>
+    <form method="post" action="<%= h(url("jobs/#{action}")) %>" class="inline" onsubmit="return confirm(<%= h(question.to_json) %>)">
+      <input type="hidden" name="all" value="1"><input type="hidden" name="back" value="<%= h(back) %>">
+      <button class="btn<%= action == "retry" ? " primary" : "" %>" type="submit"><%= LABELS[action] %> all</button>
+    </form>
+    <% end %>
+  </div>
   <% end %>
 </div>
 <section class="card">
@@ -18,18 +21,26 @@
     <div class="actions"><button class="btn primary" type="submit">Search</button><% if filter.any? %><a class="btn" href="<%= h(url(page)) %>">Clear</a><% end %></div>
   </form>
   <% if jobs.empty? %><div class="empty"><%= filter.any? ? "No jobs match." : "No jobs here." %></div><% else %>
+  <form id="bulk" class="bulk" method="post" action="<%= h(url("jobs/#{actions.first}")) %>">
+    <input type="hidden" name="back" value="<%= h(back) %>">
+    <span id="bulk-count" class="muted">Select jobs to act on several at once</span>
+    <div class="actions">
+      <% actions.each do |action| %><button class="btn<%= ASK[action]? ? "" : " soft" %>" type="submit" formaction="<%= h(url("jobs/#{action}")) %>" disabled<%= ASK[action]? ? %( data-ask="#{h(ASK[action])}") : "" %>><%= LABELS[action] %> selected</button><% end %>
+    </div>
+  </form>
   <div class="scroll"><table>
-    <thead><tr><th scope="col" style="width:30%">Job</th><th scope="col" style="width:38%">Error</th><th scope="col" style="width:12%"><%= title == "Dead" ? "Ended" : "Runs" %></th><th scope="col" style="width:20%" class="num"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Actions</span></th></tr></thead>
+    <thead><tr><th scope="col" class="pick"><input type="checkbox" id="pick-all" aria-label="Select all jobs on this page"></th><th scope="col" style="width:30%">Job</th><th scope="col" style="width:38%">Error</th><th scope="col" style="width:12%"><%= title == "Dead" ? "Ended" : "Runs" %></th><th scope="col" style="width:20%" class="num"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Actions</span></th></tr></thead>
     <tbody><% jobs.each do |job| %>
       <tr>
+        <td class="pick"><input type="checkbox" name="id" value="<%= job.id %>" form="bulk" aria-label="Select job <%= job.id %>"></td>
         <th scope="row"><div class="job"><a href="<%= h(url("jobs/#{job.id}")) %>"><%= h(job.job_name) %></a><span class="muted">#<%= job.id %> · <span class="mono"><%= h(job.queue) %></span> · attempt <%= job.attempts %>/<%= job.max_attempts %></span></div></th>
         <td><% if job.error_class %><div class="job"><span class="err"><%= h(job.error_class) %></span><span class="mono muted"><%= h(short(job.error_message)) %></span></div><% else %><span class="muted">–</span><% end %></td>
         <td class="muted"><% at = job.finished_at || job.run_at %><span title="<%= local(at) %>"><%= ago(at) %></span></td>
         <td><div class="actions">
           <% actions.each do |action| %>
-          <form method="post" action="<%= h(url("jobs/#{action}")) %>" class="inline"<%= action == "discard" ? %( onsubmit="return confirm('Discard this job?')") : "" %>>
+          <form method="post" action="<%= h(url("jobs/#{action}")) %>" class="inline"<%= ASK[action]? ? %( onsubmit="return confirm('#{ASK[action]} this job?')") : "" %>>
             <input type="hidden" name="id" value="<%= job.id %>"><input type="hidden" name="back" value="<%= h(back) %>">
-            <button class="btn<%= action == "discard" ? "" : " soft" %>" type="submit"><%= {"retry" => "Retry", "run" => "Run now", "discard" => "Discard"}[action] %></button>
+            <button class="btn<%= ASK[action]? ? "" : " soft" %>" type="submit"><%= LABELS[action] %></button>
           </form>
           <% end %>
         </div></td>
@@ -53,3 +64,27 @@
   </nav>
   <% end %>
 </section>
+<script>
+{
+  const bulk = document.getElementById("bulk");
+  if (bulk) {
+    const boxes = () => [...document.querySelectorAll('input[form="bulk"][name="id"]')];
+    const all = document.getElementById("pick-all");
+    const count = document.getElementById("bulk-count");
+    const update = () => {
+      const picked = boxes().filter((box) => box.checked).length;
+      count.textContent = picked ? picked + " selected" : "Select jobs to act on several at once";
+      for (const button of bulk.querySelectorAll("button")) button.disabled = !picked;
+      all.checked = picked > 0 && picked === boxes().length;
+      all.indeterminate = picked > 0 && picked < boxes().length;
+    };
+    all.addEventListener("change", () => { for (const box of boxes()) box.checked = all.checked; update(); });
+    for (const box of boxes()) box.addEventListener("change", update);
+    bulk.addEventListener("submit", (e) => {
+      const ask = e.submitter && e.submitter.dataset.ask;
+      const picked = boxes().filter((box) => box.checked).length;
+      if (ask && !confirm(ask + " " + picked + " selected job" + (picked === 1 ? "" : "s") + "?")) e.preventDefault();
+    });
+  }
+}
+</script>

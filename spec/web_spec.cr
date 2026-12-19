@@ -138,7 +138,6 @@ describe Slate::Web do
 
     found = web_request(web, "GET", "/jobs/dead?error=Timed", headers: signed_in).body
     found.should contain("1–1 of 1")
-    found.should contain("Retry these 1")
     web_request(web, "GET", "/jobs/dead?error=100%25", headers: signed_in).body.should contain("of 59")
     web_request(web, "GET", "/jobs/dead?error=1_0", headers: signed_in).body.should contain("No jobs match.")
     web_request(web, "GET", "/jobs/dead?args=%22id%22%3A42", headers: signed_in).body.should contain("1–1 of 1")
@@ -147,5 +146,29 @@ describe Slate::Web do
     jump = web_request(web, "GET", "/jobs/dead?id=%23#{ids[3]}", headers: signed_in)
     jump.status_code.should eq(303)
     jump.headers["Location"].should eq("/jobs/jobs/#{ids[3]}")
+  end
+
+  it "acts on several selected jobs, deletes dead ones and refreshes the dashboard's tables" do
+    ids = (1..4).map { |id| WebSpec::MailJob.enqueue(TEST_DB, id: id.to_i64).id }
+    ph = placeholders(2)
+    TEST_DB.exec "UPDATE slate_jobs SET status = 'failed', error_class = 'Boom', finished_at = #{ph[0]} WHERE id >= #{ph[1]}", Time.utc, ids[0]
+    count = -> { TEST_DB.query_one("SELECT count(*) FROM slate_jobs", as: Int64) }
+    same = HTTP::Headers{"Content-Type" => "application/x-www-form-urlencoded", "Origin" => "https://example.test"}.merge!(signed_in)
+
+    page = web_request(web, "GET", "/jobs/dead", headers: signed_in).body
+    page.should contain(%(form="bulk"))
+    page.should contain("Delete selected")
+
+    web_request(web, "POST", "/jobs/jobs/delete", "id=#{ids[0]}&id=#{ids[1]}&back=%2Fjobs%2Fdead", same).headers["Location"].should eq("/jobs/dead")
+    count.call.should eq(2)
+    web_request(web, "POST", "/jobs/jobs/delete", "id=#{ids[2]}&back=%2Fjobs%2Fjobs%2F#{ids[2]}", same).headers["Location"].should eq("/jobs/dead")
+    web_request(web, "POST", "/jobs/jobs/delete", "all=1", same)
+    count.call.should eq(0)
+
+    tables = web_request(web, "GET", "/jobs/tables", headers: signed_in)
+    tables.status_code.should eq(200)
+    tables.body.should contain("Queues")
+    tables.body.should_not contain("<html")
+    web_request(web, "GET", "/jobs/tables").status_code.should eq(401)
   end
 end

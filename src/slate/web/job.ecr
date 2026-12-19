@@ -2,9 +2,9 @@
   <div><h1><%= h(job.job_name) %></h1><p class="sub">Job #<%= job.id %> · <span class="pill <%= h(job.status) %>"><%= h(job.status) %></span></p></div>
   <div class="actions">
     <% actions.each do |action| %>
-    <form method="post" action="<%= h(url("jobs/#{action}")) %>" class="inline"<%= action == "discard" ? %( onsubmit="return confirm('Discard this job?')") : "" %>>
+    <form method="post" action="<%= h(url("jobs/#{action}")) %>" class="inline"<%= ASK[action]? ? %( onsubmit="return confirm('#{ASK[action]} this job?')") : "" %>>
       <input type="hidden" name="id" value="<%= job.id %>"><input type="hidden" name="back" value="<%= h(back) %>">
-      <button class="btn<%= action == "discard" ? "" : " primary" %>" type="submit"><%= {"retry" => "Retry", "run" => "Run now", "discard" => "Discard"}[action] %></button>
+      <button class="btn<%= ASK[action]? ? "" : " primary" %>" type="submit"><%= LABELS[action] %></button>
     </form>
     <% end %>
   </div>

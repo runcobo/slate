@@ -75,8 +75,12 @@ module Slate
     LISTS = {
       "retries"   => {"Retries", "status = 'scheduled' AND attempts > 0", %w(run discard)},
       "scheduled" => {"Scheduled", "status = 'scheduled' AND attempts = 0", %w(run discard)},
-      "dead"      => {"Dead", "status IN ('failed', 'discarded')", %w(retry)},
+      "dead"      => {"Dead", "status IN ('failed', 'discarded')", %w(retry delete)},
     }
+
+    # Button labels for the actions, and the ones that ask first.
+    LABELS = {"retry" => "Retry", "run" => "Run now", "discard" => "Discard", "delete" => "Delete"}
+    ASK    = {"discard" => "Discard", "delete" => "Delete"}
 
     TABS = [{"", "Dashboard"}, {"busy", "Busy"}, {"queues", "Queues"}, {"retries", "Retries"},
             {"scheduled", "Scheduled"}, {"dead", "Dead"}, {"recurring", "Recurring"}, {"batches", "Batches"}]
@@ -218,6 +222,9 @@ module Slate
         html(context, "Dashboard", "") { |io, totals| dashboard(io, totals) }
       elsif parts.size == 1 && first == "stats.json"
         stats(context, params["since"]?.try(&.to_i64?))
+      elsif parts.size == 1 && first == "tables"
+        context.response.content_type = "text/html; charset=utf-8"
+        tables(context.response)
       elsif parts.size == 1 && first == "busy"
         html(context, "Busy", "busy") { |io| busy(io) }
       elsif parts.size == 1 && first == "queues"
@@ -247,9 +254,11 @@ module Slate
       when "jobs/retry"   then @admin.retry_jobs(form["all"]? == "1" ? nil : ids)
       when "jobs/discard" then @admin.discard_jobs(ids)
       when "jobs/run"     then @admin.run_now(ids)
+      when "jobs/delete"  then @admin.delete_jobs(form["all"]? == "1" ? nil : ids)
       else                     return refuse(context.response, 404, "Not found")
       end
       back = form["back"]?
+      back = url("dead") if rest == "jobs/delete" && back.try(&.starts_with?("#{@path}/jobs/"))
       back = @path.empty? ? "/" : @path unless back && back.starts_with?("#{@path}/") && !back.starts_with?("//") && !back.includes?('\\')
       context.response.status_code = 303
       context.response.headers["Location"] = back
@@ -521,10 +530,15 @@ module Slate
     private def dashboard(io : IO, totals : Totals) : Nil
       refresh = @refresh.try(&.total_seconds.to_i) || 0
       history = self.history
+      ECR.embed "#{__DIR__}/web/dashboard.ecr", io
+    end
+
+    # The dashboard's tables, which it fetches again at each refresh.
+    private def tables(io : IO) : Nil
       queues = queue_list
       processes = self.processes
       dead = jobs(LISTS["dead"][1], NONE, nil).first(5)
-      ECR.embed "#{__DIR__}/web/dashboard.ecr", io
+      ECR.embed "#{__DIR__}/web/tables.ecr", io
     end
 
     private def job_list(io : IO, title : String, page : String, listing : Listing, actions : Array(String),
@@ -536,7 +550,7 @@ module Slate
     private def job_page(io : IO, detail : Detail) : Nil
       job = detail.job
       actions = case job.status
-                when "failed", "discarded" then %w(retry)
+                when "failed", "discarded" then %w(retry delete)
                 when "scheduled"           then %w(run discard)
                 when "ready"               then %w(discard)
                 else                            [] of String

@@ -10,6 +10,7 @@ module Slate
         failed [--limit N]          Latest failed and discarded jobs (default 20)
         retry ID... | --all         Run failed or discarded jobs again from their first attempt
         discard ID...               Discard scheduled or ready jobs
+        delete ID... | --all        Delete failed or discarded jobs
         prune --older-than 7d       Delete ended jobs and batches older than this (d, h or m)
         batches [--limit N]         Latest batches and their progress (default 20)
       TEXT
@@ -39,6 +40,7 @@ module Slate
       when "batches"              then batches(limit(args))
       when "retry"                then retry(args)
       when "discard"              then discard(args)
+      when "delete"               then delete(args)
       when "prune"                then prune(args)
       else                             raise ArgumentError.new(USAGE)
       end
@@ -95,6 +97,20 @@ module Slate
     private def discard(args : Array(String)) : Nil
       count = discard_jobs(ids(args))
       @output.puts "Discarded #{count} job#{count == 1 ? "" : "s"}"
+    end
+
+    private def delete(args : Array(String)) : Nil
+      count = delete_jobs(args == ["--all"] ? nil : ids(args))
+      @output.puts "Deleted #{count} job#{count == 1 ? "" : "s"}"
+    end
+
+    # Deletes failed or discarded jobs, except those of unfinished batches: these ids, or
+    # all of them with nil. Returns how many.
+    def delete_jobs(ids : Array(Int64)?) : Int64
+      return 0_i64 if ids && ids.empty?
+      filter = ids ? " AND id IN (#{ids.join(", ")})" : ""
+      @store.changed(@db, "DELETE FROM slate_jobs WHERE status IN ('failed', 'discarded')#{filter} AND (batch_id IS NULL " \
+                          "OR batch_id NOT IN (SELECT batch.id FROM slate_batches AS batch WHERE batch.finished_at IS NULL))", NONE)
     end
 
     # Runs failed or discarded jobs again from their first attempt: these ids, or all of

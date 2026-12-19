@@ -336,6 +336,7 @@ bin/worker status                  # jobs per queue and state, worker processes,
 bin/worker failed --limit 50       # latest failed and discarded jobs with their errors
 bin/worker retry 42 43             # run failed jobs again from their first attempt (or --all)
 bin/worker discard 44              # drop scheduled or ready jobs
+bin/worker delete 45               # delete failed or discarded jobs now (or --all)
 bin/worker batches                 # latest batches and their progress
 bin/worker prune --older-than 7d   # delete ended jobs and batches older than 7 days
 ```
@@ -353,7 +354,7 @@ SELECT id, description, sealed_at, failed_at, finished_at FROM slate_batches ORD
 
 ## Dashboard
 
-`Slate::Web` is a dashboard for the same tables: counts per state, a live chart of finished and failed jobs, the last seven days, queues with their latency, worker processes and what they run, retries, scheduled and dead jobs, recurring jobs and batches. Lists show 50 jobs a page, with page numbers, and can be searched by job class, queue, error message, arguments or job id. Failed jobs can be retried, and scheduled ones run now or discarded, from the page.
+`Slate::Web` is a dashboard for the same tables: counts per state, a live chart of finished and failed jobs, the last seven days, queues with their latency, worker processes and what they run, retries, scheduled and dead jobs, recurring jobs and batches. Lists show 50 jobs a page, with page numbers, and can be searched by job class, queue, error message, arguments or job id. Failed jobs can be retried or deleted, and scheduled ones run now or discarded, one at a time or by ticking several rows. The dashboard's queue, process and dead-job tables refresh with its chart. A job that belongs to an unfinished batch is never deleted, so the batch still finishes.
 
 It is an `HTTP::Handler` that answers under one path and passes every other request on, so any `HTTP::Server` can mount it. Require it on its own:
 
