@@ -1,0 +1,9 @@
+name: slate
+version: 0.1.0
+
+authors:
+  - Shootingfly <rocky13670250811@gmail.com>
+
+crystal: ">= 1.22.0, < 2.0.0"
+
+license: MIT

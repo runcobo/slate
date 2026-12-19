@@ -1,0 +1,6 @@
+/lib/
+/bin/
+/.shards/
+/tmp/
+*.dwarf
+/shard.lock
