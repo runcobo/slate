@@ -86,8 +86,22 @@ module Slate
 
     # :nodoc:
     # `{attempts, wait}` for an error matched by `retry_on`, or nil to use `retry`.
-    def self.__retry_rule(error : Exception) : {Int32, Time::Span?}?
+    # `attempt` is the run that raised it, 1 for the first.
+    def self.__retry_rule(error : Exception, attempt : Int32) : {Int32, Time::Span?}?
       nil
+    end
+
+    # :nodoc:
+    # Runs the block of a `retry_on` that matches `error`; false when none has a block.
+    def __retries_exhausted(error : Exception) : Bool
+      false
+    end
+
+    # Called at shutdown for each run of this job still going when `shutdown_timeout`
+    # ends, before the job is put back for another process. The run's fiber may still be
+    # going. Release here what the run holds, for example a row it marked as taken, so
+    # the next run can take it again. Errors raised here are logged and ignored.
+    def on_interrupted : Nil
     end
 
     macro job_name(value)
@@ -153,11 +167,29 @@ module Slate
     end
 
     # Retries these errors up to `attempts` runs in total, waiting `wait` between runs
-    # (or the job's backoff when nil), instead of using `retry`.
-    macro retry_on(*classes, attempts, wait = nil)
-      def self.__retry_rule(error : Exception) : {Int32, Time::Span?}?
+    # (or the job's backoff when nil), instead of using `retry`. `wait` is a span, or a
+    # proc that takes the run that raised (1 for the first) and returns the span:
+    # `wait: ->(attempt : Int32) { (attempt ** 2).seconds }`.
+    #
+    # With a block, the block runs on the job when the last run raises, with the error,
+    # and the job ends as `finished` instead of `failed`, as `retry_on` with a block does
+    # in Active Job. If the block raises, the job fails with the original error.
+    #
+    # ```
+    # retry_on Upstream::Error, attempts: 3 do |error|
+    #   mark_task_failed(error.message)
+    # end
+    # ```
+    macro retry_on(*classes, attempts, wait = nil, &block)
+      def self.__retry_rule(error : Exception, attempt : Int32) : {Int32, Time::Span?}?
         {% for klass in classes %}
-          return { {{attempts}}.to_i32, {{wait}}.as(Time::Span?) } if error.is_a?({{klass}})
+          if error.is_a?({{klass}})
+            {% if wait.is_a?(ProcLiteral) %}
+              return { {{attempts}}.to_i32, ({{wait}}).call(attempt).as(Time::Span?) }
+            {% else %}
+              return { {{attempts}}.to_i32, {{wait}}.as(Time::Span?) }
+            {% end %}
+          end
         {% end %}
         {% if @type.class.methods.any? { |method| method.name == "__retry_rule" } %}
           previous_def
@@ -165,6 +197,28 @@ module Slate
           super
         {% end %}
       end
+
+      {% if block %}
+        {% if block.args.size > 1 %}
+          {% raise "retry_on block takes at most one parameter, the error" %}
+        {% end %}
+        def __retries_exhausted(error : Exception) : Bool
+          {% for klass in classes %}
+            if error.is_a?({{klass}})
+              {% if block.args.size == 1 %}
+                {{block.args[0].id}} = error.as({{klass}})
+              {% end %}
+              {{block.body}}
+              return true
+            end
+          {% end %}
+          {% if @type.methods.any? { |method| method.name == "__retries_exhausted" } %}
+            previous_def
+          {% else %}
+            super
+          {% end %}
+        end
+      {% end %}
     end
 
     macro inherited

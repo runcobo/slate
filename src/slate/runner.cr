@@ -106,6 +106,9 @@ module Slate
     end
 
     @busy : Array(Counter)
+    # Jobs being performed, for `Job#on_interrupted` at shutdown.
+    @running = [] of Job
+    @running_lock = Mutex.new
     @wakes : Array(Channel(Nil))
     @halt = Channel(Nil).new
     @stopped = Channel(Nil).new
@@ -167,6 +170,7 @@ module Slate
       while busy > 0 && Time.instant < deadline
         sleep 20.milliseconds
       end
+      interrupt_running
       begin
         @worker.on_shutdown
       rescue error
@@ -212,6 +216,26 @@ module Slate
 
     private def busy : Int32
       @busy.sum(&.get)
+    end
+
+    private def track(job : Job, &) : Nil
+      @running_lock.synchronize { @running << job }
+      begin
+        yield
+      ensure
+        @running_lock.synchronize { @running.delete(job) }
+      end
+    end
+
+    # Calls `on_interrupted` on each job still running after the shutdown wait.
+    private def interrupt_running : Nil
+      jobs = @running_lock.synchronize { @running.dup }
+      jobs.each do |job|
+        job.on_interrupted
+        Log.warn &.emit("queue_job_interrupted", job_id: job.job_id, job_name: job.class.job_name)
+      rescue error
+        Log.error(exception: error) { "on_interrupted raised" }
+      end
     end
 
     private def stopping? : Bool
@@ -390,9 +414,11 @@ module Slate
           job = @worker.build_job(job)
           job.__context(claimed.id, claimed.attempts, claimed.queue, claimed.enqueued_at)
           current = job
-          @worker.around_perform(current) do
-            current.__perform(claimed.arguments)
-            nil
+          track(current) do
+            @worker.around_perform(current) do
+              current.__perform(claimed.arguments)
+              nil
+            end
           end
         rescue error
           failed(job, claimed, error)
@@ -422,7 +448,7 @@ module Slate
         if job_class.__discard?(error)
           status = "discarded"
         else
-          rule = job_class.__retry_rule(error)
+          rule = job_class.__retry_rule(error, claimed.attempts)
           if claimed.attempts < (rule ? rule[0] : claimed.max_attempts)
             wait = rule.try(&.[1]) || job_class.backoff(claimed.attempts)
             run_at = now + wait
@@ -432,6 +458,7 @@ module Slate
             Log.warn(exception: error) { "Job failed, retrying at #{run_at}" }
             return
           end
+          return if rule && job && handled_exhaustion?(job, claimed, error)
         end
       end
       attempt("fail_job") do
@@ -443,6 +470,21 @@ module Slate
       rescue hook_error
         Log.error(exception: hook_error) { "on_failed raised" }
       end
+    end
+
+    # Runs the matching `retry_on` block after the last run; the job then counts as
+    # finished. False when there is no block or the block raised.
+    private def handled_exhaustion?(job : Job, claimed : Claimed, error : Exception) : Bool
+      return false unless job.__retries_exhausted(error)
+      finished = attempt("finish_job") do
+        @store.finish_job(@db, claimed.id, process_id.not_nil!, Time.utc)
+      end
+      Log.warn &.emit("queue_job_lost", job_id: claimed.id) if finished == 0
+      Log.warn(exception: error) { "Job retries exhausted, handled by retry_on" }
+      true
+    rescue hook_error
+      Log.error(exception: hook_error) { "retry_on block raised" }
+      false
     end
 
     private def message(error : Exception) : String
