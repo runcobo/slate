@@ -1,14 +1,23 @@
 <div class="head">
-  <div><h1><%= h(title) %></h1><p class="sub"><%= {"Retries" => "Jobs that failed and wait for their next attempt.", "Scheduled" => "Jobs set to run later.", "Dead" => "Jobs that failed on their last attempt or were discarded."}[title]? || "Jobs ready to run, oldest at the bottom." %></p></div>
+  <div><h1><%= h(title) %></h1><p class="sub"><%= {"Retries" => "Jobs that failed and wait for their next attempt.", "Scheduled" => "Jobs set to run later.", "Dead" => "Jobs that failed on their last attempt or were discarded."}[title]? || "Jobs ready to run, newest first." %></p></div>
   <% if actions.includes?("retry") && !jobs.empty? %>
-  <form method="post" action="<%= h(url("jobs/retry")) %>" class="inline" onsubmit="return confirm('Retry every failed and discarded job?')">
-    <input type="hidden" name="all" value="1"><input type="hidden" name="back" value="<%= h(back) %>">
-    <button class="btn primary" type="submit">Retry all</button>
+  <form method="post" action="<%= h(url("jobs/retry")) %>" class="inline" onsubmit="return confirm('<%= filter.any? ? "Retry the #{jobs.size} jobs on this page?" : "Retry every failed and discarded job?" %>')">
+    <% if filter.any? %><% jobs.each do |job| %><input type="hidden" name="id" value="<%= job.id %>"><% end %><% else %><input type="hidden" name="all" value="1"><% end %>
+    <input type="hidden" name="back" value="<%= h(back) %>">
+    <button class="btn primary" type="submit"><%= filter.any? ? "Retry these #{jobs.size}" : "Retry all" %></button>
   </form>
   <% end %>
 </div>
 <section class="card">
-  <% if jobs.empty? %><div class="empty">No jobs here.</div><% else %>
+  <form class="filters" method="get" action="<%= h(url(page)) %>" role="search">
+    <label>Job<input name="job" value="<%= h(filter.job) %>" placeholder="Class name"></label>
+    <% unless queues.empty? %><label>Queue<select name="queue"><option value="">All queues</option><% queues.each do |name| %><option value="<%= h(name) %>"<%= name == filter.queue ? " selected" : "" %>><%= h(name) %></option><% end %></select></label><% end %>
+    <label>Error<input name="error" value="<%= h(filter.error) %>" placeholder="Words in the message"></label>
+    <label>Arguments<input name="args" value="<%= h(filter.args) %>" placeholder="e.g. a task uuid"></label>
+    <label class="short">Job id<input name="id" inputmode="numeric" placeholder="#"></label>
+    <div class="actions"><button class="btn primary" type="submit">Search</button><% if filter.any? %><a class="btn" href="<%= h(url(page)) %>">Clear</a><% end %></div>
+  </form>
+  <% if jobs.empty? %><div class="empty"><%= filter.any? ? "No jobs match." : "No jobs here." %></div><% else %>
   <div class="scroll"><table>
     <thead><tr><th scope="col" style="width:30%">Job</th><th scope="col" style="width:38%">Error</th><th scope="col" style="width:12%"><%= title == "Dead" ? "Ended" : "Runs" %></th><th scope="col" style="width:20%" class="num"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Actions</span></th></tr></thead>
     <tbody><% jobs.each do |job| %>
@@ -26,6 +35,13 @@
         </div></td>
       </tr>
     <% end %></tbody>
-  </table></div><% end %>
+  </table></div>
+  <nav class="pager" aria-label="Pages">
+    <span class="muted"><%= number(listing.start + 1) %>–<%= number(listing.start + jobs.size) %> of <%= number(listing.total) %></span>
+    <div class="actions">
+      <% if listing.newer? %><a class="btn" href="<%= h(page_url(page, filter, "after", jobs.first.id)) %>">Newer</a><% else %><span class="btn" aria-disabled="true" style="opacity:.45;cursor:default">Newer</span><% end %>
+      <% if listing.older? %><a class="btn" href="<%= h(page_url(page, filter, "before", jobs.last.id)) %>">Older</a><% else %><span class="btn" aria-disabled="true" style="opacity:.45;cursor:default">Older</span><% end %>
+    </div>
+  </nav>
+  <% end %>
 </section>
-<% if jobs.size == PAGE %><div class="pager"><a class="btn" href="<%= h(url(page)) %>?before=<%= jobs.last.id %>">Older jobs</a></div><% end %>

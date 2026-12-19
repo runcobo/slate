@@ -32,6 +32,33 @@ module Slate
     record Detail, job : Job, priority : Int64, arguments : String, claimed_at : Time?,
       created_at : Time, updated_at : Time, batch_id : Int64?
 
+    # What a list page is filtered by: parts of the job's class, error and arguments, and
+    # its queue. Empty strings mean no filter.
+    record Filter, job : String, queue : String, error : String, args : String do
+      def self.from(params : URI::Params) : Filter
+        new(*{"job", "queue", "error", "args"}.map { |key| params[key]?.to_s.strip[0, 200] })
+      end
+
+      def any? : Bool
+        !(job.empty? && queue.empty? && error.empty? && args.empty?)
+      end
+
+      def params : Array({String, String})
+        [{"job", job}, {"queue", queue}, {"error", error}, {"args", args}].reject(&.[1].empty?)
+      end
+    end
+
+    # One page of a list: its jobs, how many jobs match in all, and where the page starts.
+    record Listing, jobs : Array(Job), total : Int64, start : Int64 do
+      def newer? : Bool
+        start > 0
+      end
+
+      def older? : Bool
+        start + jobs.size < total
+      end
+    end
+
     record Queue, name : String, ready : Int64, running : Int64, latency : Time::Span?
 
     record Process, id : Int64, hostname : String, pid : Int64, config : String, heartbeat : Time, running : Int64
@@ -201,13 +228,14 @@ module Slate
       elsif parts.size == 1 && first == "batches"
         html(context, "Batches", "batches") { |io| batches(io) }
       elsif parts.size == 2 && first == "queues"
-        queue(context, URI.decode(parts[1]), before(params))
+        name = URI.decode(parts[1])
+        list_page(context, "Queue #{name}", "queues", "queues/#{URI.encode_path_segment(name)}",
+          "status = 'ready' AND queue = ?", ([name] of DB::Any), %w(discard), params, fixed_queue: true)
       elsif parts.size == 2 && first == "jobs"
         job(context, parts[1].to_i64?)
       elsif parts.size == 1 && (list = LISTS[parts[0]]?)
         title, where, actions = list
-        jobs = jobs(where, NONE, before(params))
-        html(context, title, parts[0]) { |io| job_list(io, title, parts[0], jobs, actions, params["before"]?) }
+        list_page(context, title, parts[0], parts[0], where, NONE, actions, params, fixed_queue: false)
       else
         refuse(context.response, 404, "Not found")
       end
@@ -233,8 +261,19 @@ module Slate
       URI::Params.parse(IO::Sized.new(body, 64 * 1024).gets_to_end)
     end
 
-    private def before(params : URI::Params) : Int64?
-      params["before"]?.try(&.to_i64?)
+    private def list_page(context : HTTP::Server::Context, title : String, tab : String, page : String, where : String,
+                          args : Array(DB::Any), actions : Array(String), params : URI::Params, *, fixed_queue : Bool) : Nil
+      if (id = params["id"]?.try(&.strip.lchop('#').to_i64?))
+        context.response.status_code = 303
+        context.response.headers["Location"] = url("jobs/#{id}")
+        return
+      end
+      filter = Filter.from(params)
+      filter = filter.copy_with(queue: "") if fixed_queue
+      listing = listing(where, args, filter, params["before"]?.try(&.to_i64?), params["after"]?.try(&.to_i64?))
+      queues = fixed_queue ? [] of String : queue_names(where, args)
+      back = context.request.resource
+      html(context, title, tab) { |io| job_list(io, title, page, listing, actions, filter, queues, back) }
     end
 
     # ---- data ----
@@ -302,6 +341,48 @@ module Slate
         .map { |row| Job.new(*row) }
     end
 
+    # One page of the jobs matching `where` and `filter`, newest first: the page after
+    # (older than) `before`, the page before (newer than) `after`, or the newest.
+    def listing(where : String, args : Array(DB::Any), filter : Filter, before : Int64? = nil, after : Int64? = nil) : Listing
+      where, args = filtered(where, args, filter)
+      total = count(where, args)
+      rows = if after
+               @store.all(@db, "SELECT #{COLUMNS} FROM slate_jobs WHERE #{where} AND id > ? ORDER BY id ASC LIMIT #{PAGE}",
+                 args + ([after] of DB::Any), TYPES).reverse
+             else
+               jobs(where, args, before)
+             end
+      jobs = rows.map { |row| row.is_a?(Job) ? row : Job.new(*row) }
+      start = jobs.empty? ? (before ? total : 0_i64) : count("#{where} AND id > ?", args + ([jobs.first.id] of DB::Any))
+      Listing.new(jobs, total, start)
+    end
+
+    private def filtered(where : String, args : Array(DB::Any), filter : Filter) : {String, Array(DB::Any)}
+      args = args.dup
+      {
+        {filter.job, "LOWER(job_name) LIKE ? ESCAPE '!'"},
+        {filter.error, "LOWER(error_message) LIKE ? ESCAPE '!'"},
+        {filter.args, "LOWER(arguments) LIKE ? ESCAPE '!'"},
+      }.each do |text, condition|
+        next if text.empty?
+        where = "#{where} AND #{condition}"
+        args << "%#{text.downcase.gsub(/[!%_]/) { |char| "!#{char}" }}%"
+      end
+      unless filter.queue.empty?
+        where = "#{where} AND queue = ?"
+        args << filter.queue
+      end
+      {where, args}
+    end
+
+    private def count(where : String, args : Array(DB::Any)) : Int64
+      @store.all(@db, "SELECT count(*) FROM slate_jobs WHERE #{where}", args, Int64).first
+    end
+
+    private def queue_names(where : String, args : Array(DB::Any)) : Array(String)
+      @store.all(@db, "SELECT DISTINCT queue FROM slate_jobs WHERE #{where} ORDER BY queue", args, String)
+    end
+
     def detail(id : Int64) : Detail?
       row = @store.one?(@db, "SELECT #{COLUMNS}, priority, arguments, claimed_at, created_at, updated_at, batch_id FROM slate_jobs WHERE id = ?",
         ([id] of DB::Any), {Int64, String, String, String, Int64, Int64, Time, String?, String?, Time?, Int64?, Int64, String, Time?, Time, Time, Int64?})
@@ -348,12 +429,6 @@ module Slate
       {now: now.to_unix_ms, finished: finished, failed: failed, totals: totals}.to_json(context.response)
     end
 
-    private def queue(context : HTTP::Server::Context, name : String, before : Int64?) : Nil
-      jobs = jobs("status = 'ready' AND queue = ?", ([name] of DB::Any), before)
-      title = "Queue #{name}"
-      html(context, title, "queues") { |io| job_list(io, title, "queues/#{URI.encode_path_segment(name)}", jobs, %w(discard), before.try(&.to_s)) }
-    end
-
     private def job(context : HTTP::Server::Context, id : Int64?) : Nil
       detail = id.try { |value| detail(value) } || return refuse(context.response, 404, "No such job")
       html(context, "Job #{detail.job.id}", "") { |io| job_page(io, detail) }
@@ -375,6 +450,14 @@ module Slate
 
     private def url(part : String = "") : String
       part.empty? ? (@path.empty? ? "/" : @path) : "#{@path}/#{part}"
+    end
+
+    # A list page's address with its filter and one more parameter, such as before=42.
+    private def page_url(page : String, filter : Filter, key : String? = nil, value = nil) : String
+      pairs = filter.params
+      pairs << {key, value.to_s} if key
+      return url(page) if pairs.empty?
+      "#{url(page)}?#{URI::Params.build { |form| pairs.each { |(name, text)| form.add(name, text) } }}"
     end
 
     private def local(time : Time) : String
@@ -436,8 +519,9 @@ module Slate
       ECR.embed "#{__DIR__}/web/dashboard.ecr", io
     end
 
-    private def job_list(io : IO, title : String, page : String, jobs : Array(Job), actions : Array(String), before : String?) : Nil
-      back = url(page)
+    private def job_list(io : IO, title : String, page : String, listing : Listing, actions : Array(String),
+                         filter : Filter, queues : Array(String), back : String) : Nil
+      jobs = listing.jobs
       ECR.embed "#{__DIR__}/web/jobs.ecr", io
     end
 

@@ -120,4 +120,31 @@ describe Slate::Web do
     web_request(web, "POST", "/jobs/jobs/discard", "id=#{ids[2]}", same)
     status.call(ids[2]).should eq("discarded")
   end
+
+  it "pages through a list and searches it" do
+    ids = (1..60).map { |id| WebSpec::MailJob.enqueue(TEST_DB, id: id.to_i64).id }
+    ph = placeholders(2)
+    TEST_DB.exec "UPDATE slate_jobs SET status = 'failed', error_class = 'Boom', error_message = 'quota 100% used', finished_at = #{ph[0]} WHERE id >= #{ph[1]}", Time.utc, ids[0]
+    TEST_DB.exec "UPDATE slate_jobs SET error_message = 'timed out' WHERE id = #{placeholders(1)[0]}", ids[7]
+
+    first = web_request(web, "GET", "/jobs/dead", headers: signed_in).body
+    first.should contain("1–50 of 60")
+    first.should contain("/jobs/dead?before=#{ids[10]}")
+    older = web_request(web, "GET", "/jobs/dead?before=#{ids[10]}", headers: signed_in).body
+    older.should contain("51–60 of 60")
+    older.should contain("/jobs/dead?after=#{ids[9]}")
+    web_request(web, "GET", "/jobs/dead?after=#{ids[9]}", headers: signed_in).body.should contain("1–50 of 60")
+
+    found = web_request(web, "GET", "/jobs/dead?error=Timed", headers: signed_in).body
+    found.should contain("1–1 of 1")
+    found.should contain("Retry these 1")
+    web_request(web, "GET", "/jobs/dead?error=100%25", headers: signed_in).body.should contain("of 59")
+    web_request(web, "GET", "/jobs/dead?error=1_0", headers: signed_in).body.should contain("No jobs match.")
+    web_request(web, "GET", "/jobs/dead?args=%22id%22%3A42", headers: signed_in).body.should contain("1–1 of 1")
+    web_request(web, "GET", "/jobs/dead?queue=other", headers: signed_in).body.should contain("No jobs match.")
+
+    jump = web_request(web, "GET", "/jobs/dead?id=%23#{ids[3]}", headers: signed_in)
+    jump.status_code.should eq(303)
+    jump.headers["Location"].should eq("/jobs/jobs/#{ids[3]}")
+  end
 end
