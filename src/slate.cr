@@ -15,3 +15,8 @@ require "./slate/batch"
 require "./slate/runner"
 require "./slate/migrations"
 require "./slate/admin"
+
+module Slate
+  # The version in shard.yml.
+  VERSION = {{ `shards version "#{__DIR__}/.."`.chomp.stringify }}
+end

@@ -1,0 +1,10 @@
+<div class="head"><div><h1>Recurring</h1><p class="sub">The last run each recurring job planned.</p></div></div>
+<section class="card">
+  <% if tasks.empty? %><div class="empty">No recurring jobs have run yet.</div><% else %>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Name</th><th scope="col" class="num">Last planned run</th></tr></thead>
+    <tbody><% tasks.each do |name, last_run| %>
+      <tr><th scope="row" class="mono"><%= h(name) %></th><td class="num"><%= local(last_run) %> <span class="muted">(<%= ago(last_run) %>)</span></td></tr>
+    <% end %></tbody>
+  </table></div><% end %>
+</section>

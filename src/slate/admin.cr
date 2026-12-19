@@ -10,6 +10,7 @@ module Slate
         failed [--limit N]          Latest failed and discarded jobs (default 20)
         retry ID... | --all         Run failed or discarded jobs again from their first attempt
         discard ID...               Discard scheduled or ready jobs
+        delete ID... | --all        Delete failed or discarded jobs
         prune --older-than 7d       Delete ended jobs and batches older than this (d, h or m)
         batches [--limit N]         Latest batches and their progress (default 20)
       TEXT
@@ -39,6 +40,7 @@ module Slate
       when "batches"              then batches(limit(args))
       when "retry"                then retry(args)
       when "discard"              then discard(args)
+      when "delete"               then delete(args)
       when "prune"                then prune(args)
       else                             raise ArgumentError.new(USAGE)
       end
@@ -88,21 +90,58 @@ module Slate
     end
 
     private def retry(args : Array(String)) : Nil
+      count = retry_jobs(args == ["--all"] ? nil : ids(args))
+      @output.puts "Retrying #{count} job#{count == 1 ? "" : "s"}"
+    end
+
+    private def discard(args : Array(String)) : Nil
+      count = discard_jobs(ids(args))
+      @output.puts "Discarded #{count} job#{count == 1 ? "" : "s"}"
+    end
+
+    private def delete(args : Array(String)) : Nil
+      count = delete_jobs(args == ["--all"] ? nil : ids(args))
+      @output.puts "Deleted #{count} job#{count == 1 ? "" : "s"}"
+    end
+
+    # Deletes failed or discarded jobs, except those of unfinished batches: these ids, or
+    # all of them with nil. Returns how many.
+    def delete_jobs(ids : Array(Int64)?) : Int64
+      return 0_i64 if ids && ids.empty?
+      filter = ids ? " AND id IN (#{ids.join(", ")})" : ""
+      @store.changed(@db, "DELETE FROM slate_jobs WHERE status IN ('failed', 'discarded')#{filter} AND (batch_id IS NULL " \
+                          "OR batch_id NOT IN (SELECT batch.id FROM slate_batches AS batch WHERE batch.finished_at IS NULL))", NONE)
+    end
+
+    # Runs failed or discarded jobs again from their first attempt: these ids, or all of
+    # them with nil. Returns how many.
+    def retry_jobs(ids : Array(Int64)?) : Int64
+      return 0_i64 if ids && ids.empty?
       now = Time.utc
-      ids = args == ["--all"] ? nil : ids(args)
       filter = ids ? " AND id IN (#{ids.join(", ")})" : ""
       count = @store.changed(@db, "UPDATE slate_jobs SET status = 'ready', attempts = 0, run_at = ?, claimed_by = NULL, " \
                                   "claimed_at = NULL, finished_at = NULL, updated_at = ? WHERE status IN ('failed', 'discarded')#{filter}",
         [now, now] of DB::Any)
       @store.notify(@db, Group::ALL) if count > 0
-      @output.puts "Retrying #{count} job#{count == 1 ? "" : "s"}"
+      count
     end
 
-    private def discard(args : Array(String)) : Nil
+    # Discards scheduled or ready jobs. Returns how many.
+    def discard_jobs(ids : Array(Int64)) : Int64
+      return 0_i64 if ids.empty?
       now = Time.utc
-      count = @store.changed(@db, "UPDATE slate_jobs SET status = 'discarded', finished_at = ?, updated_at = ? " \
-                                  "WHERE status IN ('scheduled', 'ready') AND id IN (#{ids(args).join(", ")})", [now, now] of DB::Any)
-      @output.puts "Discarded #{count} job#{count == 1 ? "" : "s"}"
+      @store.changed(@db, "UPDATE slate_jobs SET status = 'discarded', finished_at = ?, updated_at = ? " \
+                          "WHERE status IN ('scheduled', 'ready') AND id IN (#{ids.join(", ")})", [now, now] of DB::Any)
+    end
+
+    # Makes scheduled jobs (retries included) ready now, keeping their attempts. Returns how many.
+    def run_now(ids : Array(Int64)) : Int64
+      return 0_i64 if ids.empty?
+      now = Time.utc
+      count = @store.changed(@db, "UPDATE slate_jobs SET status = 'ready', run_at = ?, updated_at = ? " \
+                                  "WHERE status = 'scheduled' AND id IN (#{ids.join(", ")})", [now, now] of DB::Any)
+      @store.notify(@db, Group::ALL) if count > 0
+      count
     end
 
     private def prune(args : Array(String)) : Nil

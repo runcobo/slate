@@ -336,6 +336,7 @@ bin/worker status                  # jobs per queue and state, worker processes,
 bin/worker failed --limit 50       # latest failed and discarded jobs with their errors
 bin/worker retry 42 43             # run failed jobs again from their first attempt (or --all)
 bin/worker discard 44              # drop scheduled or ready jobs
+bin/worker delete 45               # delete failed or discarded jobs now (or --all)
 bin/worker batches                 # latest batches and their progress
 bin/worker prune --older-than 7d   # delete ended jobs and batches older than 7 days
 ```
@@ -350,6 +351,39 @@ SELECT hostname, pid, last_heartbeat_at FROM slate_processes;
 SELECT name, last_run_at FROM slate_recurring_tasks;
 SELECT id, description, sealed_at, failed_at, finished_at FROM slate_batches ORDER BY id DESC LIMIT 20;
 ```
+
+## Dashboard
+
+`Slate::Web` is a dashboard for the same tables: counts per state, a live chart of finished and failed jobs, the last seven days, queues with their latency, worker processes and what they run, retries, scheduled and dead jobs, recurring jobs and batches. Lists show 50 jobs a page, with page numbers, and can be searched by job class, queue, error message, arguments or job id. Failed jobs can be retried or deleted, and scheduled ones run now or discarded, one at a time or by ticking several rows. The dashboard's queue, process and dead-job tables refresh with its chart. A job that belongs to an unfinished batch is never deleted, so the batch still finishes.
+
+It is an `HTTP::Handler` that answers under one path and passes every other request on, so any `HTTP::Server` can mount it. Require it on its own:
+
+```crystal [src/main.cr]
+require "slate/web"
+
+dashboard = Slate::Web.new(store, path: "/jobs",
+  username: ENV["SLATE_WEB_USER"], password: ENV["SLATE_WEB_PASSWORD"])
+```
+
+In a Runcobo app, add it to the handlers before the route handler:
+
+```crystal [src/main.cr]
+Runcobo.start(handlers: [
+  Runcobo::LogHandler.new,
+  Runcobo::ErrorHandler.new,
+  dashboard,
+  MyApp::RouteHandler.new(store),
+  Runcobo::RouteNotFoundHandler.new,
+] of HTTP::Handler)
+```
+
+It is closed by default: with no username and password, and no block, every page answers `403`. A username and password ask for HTTP Basic sign-in, so serve the app over HTTPS. To use the application's own sign-in instead, pass a block that gets the request's context and returns whether to let it in:
+
+```crystal
+Slate::Web.new(store, path: "/jobs") { |context| admin?(context.request) }
+```
+
+Buttons send a `POST`, which is refused unless its `Origin` (or `Referer`) is the page's own host. `location:` sets the time zone for the times shown and for the days in the history chart; it defaults to the process's local zone. `refresh:` is how often the dashboard updates by default (5 seconds; `nil` for not at all), and each viewer can change it on the page. The history counts the jobs still in the table, so it reaches back as far as `prune` keeps them.
 
 ## Develop
 

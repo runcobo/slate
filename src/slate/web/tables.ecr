@@ -1,0 +1,32 @@
+<div class="grid">
+  <section class="card">
+    <div class="top"><h2>Queues</h2><a href="<%= h(url("queues")) %>">View all</a></div>
+    <% if queues.empty? %><div class="empty">No jobs waiting or running.</div><% else %>
+    <div class="scroll"><table>
+      <thead><tr><th scope="col">Queue</th><th scope="col" class="num">Ready</th><th scope="col" class="num">Running</th><th scope="col" class="num">Latency</th></tr></thead>
+      <tbody><% queues.each do |queue| %>
+        <tr><th scope="row"><a class="mono" href="<%= h(url("queues/#{URI.encode_path_segment(queue.name)}")) %>"><%= h(queue.name) %></a></th><td class="num"><%= number(queue.ready) %></td><td class="num"><%= number(queue.running) %></td><td class="num<%= queue.latency.try(&.> 1.minute) ? " slow" : "" %>"><%= duration(queue.latency) %></td></tr>
+      <% end %></tbody>
+    </table></div><% end %>
+  </section>
+  <section class="card">
+    <div class="top"><h2>Processes</h2><a href="<%= h(url("busy")) %>">View busy</a></div>
+    <% if processes.empty? %><div class="empty">No worker is running.</div><% else %>
+    <div class="scroll"><table>
+      <thead><tr><th scope="col">Host</th><th scope="col" class="num">PID</th><th scope="col" class="num">Running</th><th scope="col" class="num">Heartbeat</th></tr></thead>
+      <tbody><% processes.each do |process| %>
+        <tr><th scope="row"><%= h(process.hostname) %></th><td class="num mono"><%= process.pid %></td><td class="num"><%= process.running %></td><td class="num muted" title="<%= local(process.heartbeat) %>"><%= ago(process.heartbeat) %></td></tr>
+      <% end %></tbody>
+    </table></div><% end %>
+  </section>
+</div>
+<section class="card">
+  <div class="top"><h2>Latest dead jobs</h2><a href="<%= h(url("dead")) %>">View all</a></div>
+  <% if dead.empty? %><div class="empty">No failed or discarded jobs.</div><% else %>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Job</th><th scope="col">Error</th><th scope="col" class="num">Ended</th></tr></thead>
+    <tbody><% dead.each do |job| %>
+      <tr><th scope="row"><div class="job"><a href="<%= h(url("jobs/#{job.id}")) %>"><%= h(job.job_name) %></a><span class="muted">#<%= job.id %> · <span class="mono"><%= h(job.queue) %></span></span></div></th><td><div class="job"><span class="err"><%= h(job.error_class) %></span><span class="mono muted"><%= h(short(job.error_message)) %></span></div></td><td class="num muted"><% if (at = job.finished_at) %><span title="<%= local(at) %>"><%= ago(at) %></span><% end %></td></tr>
+    <% end %></tbody>
+  </table></div><% end %>
+</section>

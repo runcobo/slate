@@ -1,0 +1,10 @@
+<div class="head"><div><h1>Queues</h1><p class="sub">Latency is how long the oldest ready job has waited.</p></div></div>
+<section class="card">
+  <% if queues.empty? %><div class="empty">No jobs waiting or running.</div><% else %>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Queue</th><th scope="col" class="num">Ready</th><th scope="col" class="num">Running</th><th scope="col" class="num">Latency</th></tr></thead>
+    <tbody><% queues.each do |queue| %>
+      <tr><th scope="row"><a class="mono" href="<%= h(url("queues/#{URI.encode_path_segment(queue.name)}")) %>"><%= h(queue.name) %></a></th><td class="num"><%= number(queue.ready) %></td><td class="num"><%= number(queue.running) %></td><td class="num<%= queue.latency.try(&.> 1.minute) ? " slow" : "" %>"><%= duration(queue.latency) %></td></tr>
+    <% end %></tbody>
+  </table></div><% end %>
+</section>
