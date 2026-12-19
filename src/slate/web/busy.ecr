@@ -1,21 +1,21 @@
-<h1>Busy</h1>
+<div class="head"><div><h1>Busy</h1><p class="sub">Worker processes and the jobs they are running.</p></div></div>
 <section class="card">
-  <div class="head"><h2>Processes</h2></div>
+  <div class="top"><h2>Processes</h2></div>
   <% if processes.empty? %><div class="empty">No worker is running.</div><% else %>
   <div class="scroll"><table>
-    <thead><tr><th scope="col">Process</th><th scope="col">Host · pid</th><th scope="col" class="num">Running</th><th scope="col" class="num">Heartbeat</th></tr></thead>
+    <thead><tr><th scope="col">Process</th><th scope="col">Host</th><th scope="col">Queues</th><th scope="col" class="num">Running</th><th scope="col" class="num">Heartbeat</th></tr></thead>
     <tbody><% processes.each do |process| %>
-      <tr><th scope="row">#<%= process.id %></th><td><%= h(process.hostname) %> · <%= process.pid %><div class="mono muted"><%= h(short(process.config, 160)) %></div></td><td class="num"><%= process.running %></td><td class="num" title="<%= local(process.heartbeat) %>"><%= ago(process.heartbeat) %></td></tr>
+      <tr><th scope="row" class="mono">#<%= process.id %></th><td><%= h(process.hostname) %> <span class="muted">pid <%= process.pid %></span></td><td class="mono muted"><%= h(short(process.config, 100)) %></td><td class="num"><%= process.running %></td><td class="num muted" title="<%= local(process.heartbeat) %>"><%= ago(process.heartbeat) %></td></tr>
     <% end %></tbody>
   </table></div><% end %>
 </section>
 <section class="card">
-  <div class="head"><h2>Running jobs</h2></div>
+  <div class="top"><h2>Running jobs</h2></div>
   <% if running.empty? %><div class="empty">Nothing is running.</div><% else %>
   <div class="scroll"><table>
     <thead><tr><th scope="col">Job</th><th scope="col">Queue</th><th scope="col" class="num">Process</th><th scope="col" class="num">Attempt</th></tr></thead>
     <tbody><% running.each do |job| %>
-      <tr><th scope="row"><a href="<%= h(url("jobs/#{job.id}")) %>"><%= h(job.job_name) %></a> <span class="muted">#<%= job.id %></span></th><td class="mono"><%= h(job.queue) %></td><td class="num">#<%= job.claimed_by %></td><td class="num"><%= job.attempts %> of <%= job.max_attempts %></td></tr>
+      <tr><th scope="row"><a href="<%= h(url("jobs/#{job.id}")) %>"><%= h(job.job_name) %></a> <span class="muted">#<%= job.id %></span></th><td class="mono"><%= h(job.queue) %></td><td class="num mono">#<%= job.claimed_by %></td><td class="num"><%= job.attempts %>/<%= job.max_attempts %></td></tr>
     <% end %></tbody>
   </table></div><% end %>
 </section>

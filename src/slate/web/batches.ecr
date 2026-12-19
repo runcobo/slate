@@ -1,10 +1,10 @@
-<h1>Batches</h1>
+<div class="head"><div><h1>Batches</h1><p class="sub">The latest batches and how far their jobs have got.</p></div></div>
 <section class="card">
   <% if batches.empty? %><div class="empty">No batches.</div><% else %>
   <div class="scroll"><table>
     <thead><tr><th scope="col">Batch</th><th scope="col" class="num">Pending</th><th scope="col" class="num">Finished</th><th scope="col" class="num">Failed</th><th scope="col">State</th></tr></thead>
     <tbody><% batches.each do |batch| %>
-      <tr><th scope="row">#<%= batch.id %> <span class="muted"><%= h(short(batch.description, 80)) %></span></th><td class="num"><%= batch.pending %></td><td class="num"><%= batch.finished %></td><td class="num<%= batch.failed > 0 ? " slow" : "" %>"><%= batch.failed %></td><td><span class="pill <%= batch.state == "finished" ? "finished" : batch.state == "running" ? "running" : "" %>"><%= batch.state %></span></td></tr>
+      <tr><th scope="row"><span class="mono">#<%= batch.id %></span> <span class="muted"><%= h(short(batch.description, 80)) %></span></th><td class="num"><%= batch.pending %></td><td class="num"><%= batch.finished %></td><td class="num<%= batch.failed > 0 ? " slow" : "" %>"><%= batch.failed %></td><td><span class="pill <%= batch.state == "finished" ? "finished" : batch.state == "running" ? "running" : "" %>"><%= batch.state %></span></td></tr>
     <% end %></tbody>
   </table></div><% end %>
 </section>

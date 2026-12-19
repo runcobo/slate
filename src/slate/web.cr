@@ -58,6 +58,18 @@ module Slate
     TABS = [{"", "Dashboard"}, {"busy", "Busy"}, {"queues", "Queues"}, {"retries", "Retries"},
             {"scheduled", "Scheduled"}, {"dead", "Dead"}, {"recurring", "Recurring"}, {"batches", "Batches"}]
 
+    # Stroke icons for the side menu, one per tab.
+    ICONS = {
+      ""          => %(<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>),
+      "busy"      => %(<path d="M3 12h4l3-8 4 16 3-8h4"/>),
+      "queues"    => %(<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>),
+      "retries"   => %(<path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/>),
+      "scheduled" => %(<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>),
+      "dead"      => %(<circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/>),
+      "recurring" => %(<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>),
+      "batches"   => %(<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>),
+    }
+
     @db : DB::Database
     @store : Store
     @admin : Admin

@@ -1,26 +1,26 @@
-<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-  <h1><%= h(title) %></h1>
+<div class="head">
+  <div><h1><%= h(title) %></h1><p class="sub"><%= {"Retries" => "Jobs that failed and wait for their next attempt.", "Scheduled" => "Jobs set to run later.", "Dead" => "Jobs that failed on their last attempt or were discarded."}[title]? || "Jobs ready to run, oldest at the bottom." %></p></div>
   <% if actions.includes?("retry") && !jobs.empty? %>
   <form method="post" action="<%= h(url("jobs/retry")) %>" class="inline" onsubmit="return confirm('Retry every failed and discarded job?')">
     <input type="hidden" name="all" value="1"><input type="hidden" name="back" value="<%= h(back) %>">
-    <button class="btn solid" type="submit">Retry all</button>
+    <button class="btn primary" type="submit">Retry all</button>
   </form>
   <% end %>
 </div>
 <section class="card">
   <% if jobs.empty? %><div class="empty">No jobs here.</div><% else %>
   <div class="scroll"><table>
-    <thead><tr><th scope="col" style="width:30%">Job</th><th scope="col" style="width:36%">Error</th><th scope="col" style="width:14%">When</th><th scope="col" style="width:20%" class="num"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Actions</span></th></tr></thead>
+    <thead><tr><th scope="col" style="width:30%">Job</th><th scope="col" style="width:38%">Error</th><th scope="col" style="width:12%"><%= title == "Dead" ? "Ended" : "Runs" %></th><th scope="col" style="width:20%" class="num"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Actions</span></th></tr></thead>
     <tbody><% jobs.each do |job| %>
       <tr>
-        <th scope="row"><a href="<%= h(url("jobs/#{job.id}")) %>" style="font-weight:600"><%= h(job.job_name) %></a><div class="muted">#<%= job.id %> · <%= h(job.queue) %> · attempt <%= job.attempts %> of <%= job.max_attempts %></div></th>
-        <td><% if job.error_class %><span class="err"><%= h(job.error_class) %></span><div class="mono"><%= h(short(job.error_message)) %></div><% else %><span class="muted">–</span><% end %></td>
-        <td><% at = job.finished_at || job.run_at %><span title="<%= local(at) %>"><%= ago(at) %></span></td>
+        <th scope="row"><div class="job"><a href="<%= h(url("jobs/#{job.id}")) %>"><%= h(job.job_name) %></a><span class="muted">#<%= job.id %> · <span class="mono"><%= h(job.queue) %></span> · attempt <%= job.attempts %>/<%= job.max_attempts %></span></div></th>
+        <td><% if job.error_class %><div class="job"><span class="err"><%= h(job.error_class) %></span><span class="mono muted"><%= h(short(job.error_message)) %></span></div><% else %><span class="muted">–</span><% end %></td>
+        <td class="muted"><% at = job.finished_at || job.run_at %><span title="<%= local(at) %>"><%= ago(at) %></span></td>
         <td><div class="actions">
           <% actions.each do |action| %>
           <form method="post" action="<%= h(url("jobs/#{action}")) %>" class="inline"<%= action == "discard" ? %( onsubmit="return confirm('Discard this job?')") : "" %>>
             <input type="hidden" name="id" value="<%= job.id %>"><input type="hidden" name="back" value="<%= h(back) %>">
-            <button class="btn<%= action == "discard" ? "" : " primary" %>" type="submit"><%= {"retry" => "Retry", "run" => "Run now", "discard" => "Discard"}[action] %></button>
+            <button class="btn<%= action == "discard" ? "" : " soft" %>" type="submit"><%= {"retry" => "Retry", "run" => "Run now", "discard" => "Discard"}[action] %></button>
           </form>
           <% end %>
         </div></td>
@@ -28,4 +28,4 @@
     <% end %></tbody>
   </table></div><% end %>
 </section>
-<% if jobs.size == PAGE %><div class="pager"><a class="btn" style="display:inline-flex;align-items:center" href="<%= h(url(page)) %>?before=<%= jobs.last.id %>">Older</a></div><% end %>
+<% if jobs.size == PAGE %><div class="pager"><a class="btn" href="<%= h(url(page)) %>?before=<%= jobs.last.id %>">Older jobs</a></div><% end %>

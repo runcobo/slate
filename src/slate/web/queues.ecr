@@ -1,4 +1,4 @@
-<h1>Queues</h1>
+<div class="head"><div><h1>Queues</h1><p class="sub">Latency is how long the oldest ready job has waited.</p></div></div>
 <section class="card">
   <% if queues.empty? %><div class="empty">No jobs waiting or running.</div><% else %>
   <div class="scroll"><table>
@@ -8,4 +8,3 @@
     <% end %></tbody>
   </table></div><% end %>
 </section>
-<p class="muted" style="margin:0">Latency is how long the oldest ready job in the queue has waited.</p>
