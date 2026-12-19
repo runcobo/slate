@@ -189,7 +189,7 @@ module Slate
       parts = rest.split('/', remove_empty: true)
       first = parts[0]?
       if parts.empty?
-        html(context, "Dashboard", "") { |io| dashboard(io) }
+        html(context, "Dashboard", "") { |io, totals| dashboard(io, totals) }
       elsif parts.size == 1 && first == "stats.json"
         stats(context, params["since"]?.try(&.to_i64?))
       elsif parts.size == 1 && first == "busy"
@@ -359,10 +359,12 @@ module Slate
       html(context, "Job #{detail.job.id}", "") { |io| job_page(io, detail) }
     end
 
-    private def html(context : HTTP::Server::Context, title : String, tab : String, & : IO ->) : Nil
-      body = String.build { |io| yield io }
+    # Counts the jobs once per page, for the side menu and the dashboard.
+    private def html(context : HTTP::Server::Context, title : String, tab : String, & : IO, Totals ->) : Nil
+      totals = self.totals
+      body = String.build { |io| yield io, totals }
       context.response.content_type = "text/html; charset=utf-8"
-      layout(context.response, title, tab, body)
+      layout(context.response, title, tab, body, totals)
     end
 
     # ---- helpers used by the templates ----
@@ -417,18 +419,16 @@ module Slate
       text
     end
 
-    private def tab_counts : Hash(String, Int64)
-      totals = self.totals
+    private def tab_counts(totals : Totals) : Hash(String, Int64)
       {"busy" => totals.running, "queues" => totals.ready, "retries" => totals.retries, "scheduled" => totals.scheduled, "dead" => totals.dead}
     end
 
-    private def layout(io : IO, title : String, tab : String, body : String) : Nil
-      counts = tab_counts
+    private def layout(io : IO, title : String, tab : String, body : String, totals : Totals) : Nil
+      counts = tab_counts(totals)
       ECR.embed "#{__DIR__}/web/layout.ecr", io
     end
 
-    private def dashboard(io : IO) : Nil
-      totals = self.totals
+    private def dashboard(io : IO, totals : Totals) : Nil
       history = self.history
       queues = queue_list
       processes = self.processes

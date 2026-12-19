@@ -104,5 +104,53 @@ pre{margin:0;padding:16px 20px;background:var(--faint);overflow-x:auto;font-size
 <%= body %>
 </main>
 </div>
+<script>
+{
+  // Moves between pages without reloading the whole document: links are fetched on
+  // hover, and a click swaps in the new page. Anything unusual falls back to a normal load.
+  const base = <%= url.to_json %>.replace(/\/$/, "");
+  const cache = new Map();
+  const inside = (a) => a && a.origin === location.origin && !a.target && !a.hasAttribute("download") &&
+    (a.pathname === (base || "/") || a.pathname.startsWith(base + "/")) && !a.pathname.endsWith(".json");
+  const load = (href) => {
+    const hit = cache.get(href);
+    if (hit && Date.now() - hit.at < 10000) return hit.page;
+    const page = fetch(href, {credentials: "same-origin"}).then((r) =>
+      r.ok && (r.headers.get("Content-Type") || "").includes("text/html") ? r.text() : Promise.reject(r));
+    cache.set(href, {at: Date.now(), page});
+    page.catch(() => cache.delete(href));
+    return page;
+  };
+  const swap = (html, href, push) => {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const next = doc.querySelector(".shell");
+    if (!next) return location.assign(href);
+    document.title = doc.title;
+    document.querySelector(".shell").replaceWith(next);
+    for (const old of next.querySelectorAll("script")) {
+      const script = document.createElement("script");
+      script.textContent = old.textContent;
+      old.replaceWith(script);
+    }
+    if (push) history.pushState({}, "", href);
+    if (push) window.scrollTo(0, 0);
+  };
+  document.addEventListener("mouseover", (e) => {
+    const a = e.target.closest && e.target.closest("a");
+    if (inside(a)) load(a.href);
+  });
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest && e.target.closest("a");
+    if (!inside(a) || a.href === location.href) return;
+    e.preventDefault();
+    load(a.href).then((html) => swap(html, a.href, true), () => location.assign(a.href));
+  });
+  addEventListener("popstate", () => {
+    cache.delete(location.href);
+    load(location.href).then((html) => swap(html, location.href, false), () => location.reload());
+  });
+}
+</script>
 </body>
 </html>

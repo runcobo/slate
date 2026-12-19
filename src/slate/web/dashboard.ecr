@@ -92,7 +92,9 @@
     }
     $("live-max").textContent = "peak " + top.toFixed(top < 10 ? 1 : 0) + "/s";
   };
+  let timer;
   const tick = () => {
+    if (!$("live")) return clearInterval(timer);
     if (document.hidden) return;
     fetch(url + "?since=" + since, {headers: {Accept: "application/json"}, credentials: "same-origin"})
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
@@ -115,6 +117,6 @@
       });
   };
   tick();
-  setInterval(tick, 5000);
+  timer = setInterval(tick, 5000);
 }
 </script>
