@@ -4,6 +4,26 @@ version: 0.1.0
 authors:
   - Shootingfly <rocky13670250811@gmail.com>
 
+description: |
+  Background jobs stored in your PostgreSQL, MySQL or SQLite database, enqueued in the
+  same transaction as your writes.
+
 crystal: ">= 1.22.0, < 2.0.0"
 
 license: MIT
+
+dependencies:
+  db:
+    github: crystal-lang/crystal-db
+    version: ~> 0.13
+
+development_dependencies:
+  pg:
+    github: will/crystal-pg
+    version: ~> 0.31.0
+  mysql:
+    github: crystal-lang/crystal-mysql
+    version: ~> 0.18.0
+  sqlite3:
+    github: crystal-lang/crystal-sqlite3
+    version: ~> 0.24.0
