@@ -1,0 +1,32 @@
+<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+  <h1><%= h(job.job_name) %> <span class="muted">#<%= job.id %></span> <span class="pill <%= h(job.status) %>"><%= h(job.status) %></span></h1>
+  <div class="actions">
+    <% actions.each do |action| %>
+    <form method="post" action="<%= h(url("jobs/#{action}")) %>" class="inline"<%= action == "discard" ? %( onsubmit="return confirm('Discard this job?')") : "" %>>
+      <input type="hidden" name="id" value="<%= job.id %>"><input type="hidden" name="back" value="<%= h(back) %>">
+      <button class="btn<%= action == "discard" ? "" : " solid" %>" type="submit"><%= {"retry" => "Retry", "run" => "Run now", "discard" => "Discard"}[action] %></button>
+    </form>
+    <% end %>
+  </div>
+</div>
+<section class="card"><div class="pad"><dl>
+  <dt>Queue</dt><dd><a class="mono" href="<%= h(url("queues/#{URI.encode_path_segment(job.queue)}")) %>"><%= h(job.queue) %></a></dd>
+  <dt>Attempts</dt><dd><%= job.attempts %> of <%= job.max_attempts %></dd>
+  <dt>Priority</dt><dd><%= detail.priority %></dd>
+  <dt>Run at</dt><dd><%= local(job.run_at) %> (<%= ago(job.run_at) %>)</dd>
+  <% if (at = detail.claimed_at) %><dt>Claimed</dt><dd><%= local(at) %> by process <%= job.claimed_by %></dd><% end %>
+  <% if (at = job.finished_at) %><dt>Ended</dt><dd><%= local(at) %> (<%= ago(at) %>)</dd><% end %>
+  <% if (batch = detail.batch_id) %><dt>Batch</dt><dd><a href="<%= h(url("batches")) %>">#<%= batch %></a></dd><% end %>
+  <dt>Enqueued</dt><dd><%= local(detail.created_at) %></dd>
+  <dt>Updated</dt><dd><%= local(detail.updated_at) %></dd>
+</dl></div></section>
+<% if job.error_class %>
+<section class="card">
+  <div class="head"><h2>Error</h2></div>
+  <div class="pad"><div class="err"><%= h(job.error_class) %></div><pre style="margin-top:8px;padding:12px;white-space:pre-wrap"><%= h(job.error_message) %></pre></div>
+</section>
+<% end %>
+<section class="card">
+  <div class="head"><h2>Arguments</h2></div>
+  <pre><%= h(pretty_json(detail.arguments)) %></pre>
+</section>

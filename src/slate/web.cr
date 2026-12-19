@@ -1,0 +1,465 @@
+require "http/server/handler"
+require "ecr"
+require "html"
+require "uri"
+require "crypto/subtle"
+require "base64"
+require "../slate"
+
+module Slate
+  # A dashboard for the queue tables, served by any `HTTP::Server` under one path:
+  #
+  # ```
+  # require "slate/web"
+  #
+  # handlers << Slate::Web.new(db, path: "/jobs", username: ENV["SLATE_WEB_USER"], password: ENV["SLATE_WEB_PASSWORD"])
+  # ```
+  #
+  # It answers 403 until it has a username and password (HTTP Basic) or an `authorize`
+  # block, which gets the request's context and returns whether to let it in. Requests
+  # outside `path` go to the next handler.
+  class Web
+    include HTTP::Handler
+
+    PAGE = 50
+    NONE = [] of DB::Any
+    HOUR = 3600
+
+    record Job, id : Int64, job_name : String, queue : String, status : String, attempts : Int64,
+      max_attempts : Int64, run_at : Time, error_class : String?, error_message : String?,
+      finished_at : Time?, claimed_by : Int64?
+
+    record Detail, job : Job, priority : Int64, arguments : String, claimed_at : Time?,
+      created_at : Time, updated_at : Time, batch_id : Int64?
+
+    record Queue, name : String, ready : Int64, running : Int64, latency : Time::Span?
+
+    record Process, id : Int64, hostname : String, pid : Int64, config : String, heartbeat : Time, running : Int64
+
+    record Batch, id : Int64, description : String?, pending : Int64, finished : Int64, failed : Int64, state : String
+
+    record Totals, finished : Int64, failed : Int64, running : Int64, ready : Int64, retries : Int64,
+      scheduled : Int64, dead : Int64 do
+      def to_json(json : JSON::Builder) : Nil
+        json.object do
+          {finished: finished, failed: failed, running: running, ready: ready, retries: retries, scheduled: scheduled, dead: dead}
+            .each { |key, value| json.field key, value }
+        end
+      end
+    end
+
+    # Each list page: its title, the rows it shows and what can be done to them.
+    LISTS = {
+      "retries"   => {"Retries", "status = 'scheduled' AND attempts > 0", %w(run discard)},
+      "scheduled" => {"Scheduled", "status = 'scheduled' AND attempts = 0", %w(run discard)},
+      "dead"      => {"Dead", "status IN ('failed', 'discarded')", %w(retry)},
+    }
+
+    TABS = [{"", "Dashboard"}, {"busy", "Busy"}, {"queues", "Queues"}, {"retries", "Retries"},
+            {"scheduled", "Scheduled"}, {"dead", "Dead"}, {"recurring", "Recurring"}, {"batches", "Batches"}]
+
+    @db : DB::Database
+    @store : Store
+    @admin : Admin
+    @path : String
+    @authorize : (HTTP::Server::Context -> Bool)?
+
+    # `source` is a database or crsql `Queries` opened on one. `location` sets the time
+    # zone of the times shown and of the days in the history chart.
+    def initialize(source, *, path : String = "/jobs", @username : String? = nil, @password : String? = nil,
+                   @location : Time::Location = Time::Location.local, &authorize : HTTP::Server::Context -> Bool)
+      @authorize = authorize
+      @db = Web.database(source)
+      @store = Store.for(@db)
+      @admin = Admin.new(@db, IO::Memory.new)
+      @path = Web.mount(path)
+      check_credentials
+    end
+
+    # :ditto:
+    def initialize(source, *, path : String = "/jobs", @username : String? = nil, @password : String? = nil,
+                   @location : Time::Location = Time::Location.local)
+      @db = Web.database(source)
+      @store = Store.for(@db)
+      @admin = Admin.new(@db, IO::Memory.new)
+      @path = Web.mount(path)
+      check_credentials
+    end
+
+    protected def self.database(source) : DB::Database
+      database = Slate.executor(source)
+      raise ArgumentError.new("Slate::Web needs a DB::Database, not one connection") unless database.is_a?(DB::Database)
+      database
+    end
+
+    protected def self.mount(path : String) : String
+      unless path.starts_with?('/') && (path == "/" || !path.ends_with?('/'))
+        raise ArgumentError.new("Slate::Web path starts with / and doesn't end with one: #{path}")
+      end
+      path == "/" ? "" : path
+    end
+
+    private def check_credentials : Nil
+      user = @username.presence
+      pass = @password.presence
+      raise ArgumentError.new("Slate::Web needs both a username and a password, or neither") if user.nil? != pass.nil?
+      @username = user
+      @password = pass
+    end
+
+    def call(context : HTTP::Server::Context) : Nil
+      request = context.request
+      rest = route(request.path) || return call_next(context)
+      response = context.response
+      response.headers["Cache-Control"] = "no-store"
+      response.headers["X-Frame-Options"] = "DENY"
+      response.headers["X-Content-Type-Options"] = "nosniff"
+      return deny(context) unless allowed?(context)
+      if request.method == "POST"
+        return refuse(response, 403, "Cross-site request refused") unless same_origin?(request)
+        act(context, rest)
+      elsif request.method.in?("GET", "HEAD")
+        show(context, rest)
+      else
+        refuse(response, 405, "Method not allowed")
+      end
+    end
+
+    # The part of the path after the mount point, or nil when the request isn't ours.
+    private def route(path : String) : String?
+      return path.lchop(@path).lchop('/') if path == @path || path.starts_with?("#{@path}/")
+      return "" if @path.empty? && path == "/"
+      nil
+    end
+
+    private def allowed?(context : HTTP::Server::Context) : Bool
+      if authorize = @authorize
+        return authorize.call(context)
+      end
+      username = @username || return false
+      password = @password || return false
+      header = context.request.headers["Authorization"]? || return false
+      return false unless header.starts_with?("Basic ")
+      given = Base64.decode_string(header.lchop("Basic ").strip) rescue return false
+      user, _, pass = given.partition(':')
+      user_ok = Crypto::Subtle.constant_time_compare(user, username)
+      pass_ok = Crypto::Subtle.constant_time_compare(pass, password)
+      user_ok && pass_ok
+    end
+
+    private def deny(context : HTTP::Server::Context) : Nil
+      if @authorize.nil? && @username
+        context.response.headers["WWW-Authenticate"] = %(Basic realm="Slate", charset="UTF-8")
+        refuse(context.response, 401, "Sign in to see the jobs")
+      else
+        refuse(context.response, 403, @authorize ? "Not allowed" : "Slate::Web needs a username and password or an authorize block")
+      end
+    end
+
+    # A POST must come from a page with the same host: browsers send Origin on POST, and
+    # Referer when they don't.
+    private def same_origin?(request : HTTP::Request) : Bool
+      host = request.headers["Host"]? || return false
+      source = request.headers["Origin"]? || request.headers["Referer"]? || return false
+      URI.parse(source).authority == host
+    rescue URI::Error
+      false
+    end
+
+    private def refuse(response : HTTP::Server::Response, status : Int32, message : String) : Nil
+      response.status_code = status
+      response.content_type = "text/plain; charset=utf-8"
+      response.print message
+    end
+
+    private def show(context : HTTP::Server::Context, rest : String) : Nil
+      params = context.request.query_params
+      parts = rest.split('/', remove_empty: true)
+      first = parts[0]?
+      if parts.empty?
+        html(context, "Dashboard", "") { |io| dashboard(io) }
+      elsif parts.size == 1 && first == "stats.json"
+        stats(context, params["since"]?.try(&.to_i64?))
+      elsif parts.size == 1 && first == "busy"
+        html(context, "Busy", "busy") { |io| busy(io) }
+      elsif parts.size == 1 && first == "queues"
+        html(context, "Queues", "queues") { |io| queues(io) }
+      elsif parts.size == 1 && first == "recurring"
+        html(context, "Recurring", "recurring") { |io| recurring(io) }
+      elsif parts.size == 1 && first == "batches"
+        html(context, "Batches", "batches") { |io| batches(io) }
+      elsif parts.size == 2 && first == "queues"
+        queue(context, URI.decode(parts[1]), before(params))
+      elsif parts.size == 2 && first == "jobs"
+        job(context, parts[1].to_i64?)
+      elsif parts.size == 1 && (list = LISTS[parts[0]]?)
+        title, where, actions = list
+        jobs = jobs(where, NONE, before(params))
+        html(context, title, parts[0]) { |io| job_list(io, title, parts[0], jobs, actions, params["before"]?) }
+      else
+        refuse(context.response, 404, "Not found")
+      end
+    end
+
+    private def act(context : HTTP::Server::Context, rest : String) : Nil
+      form = read_form(context.request)
+      ids = form.fetch_all("id").compact_map(&.to_i64?)
+      case rest
+      when "jobs/retry"   then @admin.retry_jobs(form["all"]? == "1" ? nil : ids)
+      when "jobs/discard" then @admin.discard_jobs(ids)
+      when "jobs/run"     then @admin.run_now(ids)
+      else                     return refuse(context.response, 404, "Not found")
+      end
+      back = form["back"]?
+      back = @path.empty? ? "/" : @path unless back && back.starts_with?("#{@path}/") && !back.starts_with?("//") && !back.includes?('\\')
+      context.response.status_code = 303
+      context.response.headers["Location"] = back
+    end
+
+    private def read_form(request : HTTP::Request) : URI::Params
+      body = request.body || return URI::Params.new
+      URI::Params.parse(IO::Sized.new(body, 64 * 1024).gets_to_end)
+    end
+
+    private def before(params : URI::Params) : Int64?
+      params["before"]?.try(&.to_i64?)
+    end
+
+    # ---- data ----
+
+    def totals : Totals
+      counts = Hash(String, Int64).new(0_i64)
+      @store.all(@db, "SELECT status, count(*) FROM slate_jobs WHERE status IN ('scheduled', 'ready', 'running') GROUP BY status",
+        NONE, {String, Int64}).each { |state, count| counts[state] = count }
+      retries = @store.all(@db, "SELECT count(*) FROM slate_jobs WHERE status = 'scheduled' AND attempts > 0", NONE, Int64).first
+      dead = @store.all(@db, "SELECT count(*) FROM slate_jobs WHERE status IN ('failed', 'discarded')", NONE, Int64).first
+      day = Time.utc - 24.hours
+      finished, failed = ended_since(day)
+      Totals.new(finished, failed, counts["running"], counts["ready"], retries, counts["scheduled"] - retries, dead)
+    end
+
+    # Jobs that finished and jobs that failed or were discarded since `time`.
+    def ended_since(time : Time) : {Int64, Int64}
+      row = @store.all(@db, "SELECT count(CASE WHEN status = 'finished' THEN 1 END), count(CASE WHEN status <> 'finished' THEN 1 END) " \
+                            "FROM slate_jobs WHERE status IN ('finished', 'failed', 'discarded') AND finished_at >= ?",
+        ([time] of DB::Any), {Int64, Int64}).first
+      row
+    end
+
+    # Finished and failed counts for each of the last `days` days, oldest first.
+    def history(days : Int32 = 7) : Array({Time, Int64, Int64})
+      today = Time.local(@location).at_beginning_of_day
+      starts = (0...days).map { |index| today - (days - 1 - index).days }
+      columns = starts.map_with_index do |_, index|
+        "count(CASE WHEN status = 'finished' AND finished_at >= ? AND finished_at < ? THEN 1 END), " \
+        "count(CASE WHEN status <> 'finished' AND finished_at >= ? AND finished_at < ? THEN 1 END)"
+      end
+      args = [] of DB::Any
+      starts.each do |start|
+        2.times { args << start.to_utc << (start + 1.day).to_utc }
+      end
+      args << starts.first.to_utc
+      sql = "SELECT #{columns.join(", ")} FROM slate_jobs WHERE status IN ('finished', 'failed', 'discarded') AND finished_at >= ?"
+      values = @db.query_one(@store.placeholders(sql), args: args) do |rs|
+        Array.new(days * 2) { rs.read(Int64) }
+      end
+      starts.map_with_index { |start, index| {start, values[index * 2], values[index * 2 + 1]} }
+    end
+
+    def queue_list : Array(Queue)
+      rows = @store.all(@db, "SELECT queue, count(CASE WHEN status = 'ready' THEN 1 END), count(CASE WHEN status = 'running' THEN 1 END) " \
+                             "FROM slate_jobs WHERE status IN ('ready', 'running') GROUP BY queue ORDER BY queue",
+        NONE, {String, Int64, Int64})
+      oldest = {} of String => Time
+      @store.all(@db, "SELECT queue, min(run_at) FROM slate_jobs WHERE status = 'ready' GROUP BY queue", NONE, {String, Time})
+        .each { |name, time| oldest[name] = time }
+      now = Time.utc
+      rows.map { |name, ready, running| Queue.new(name, ready, running, oldest[name]?.try { |time| {now - time, Time::Span.zero}.max }) }
+    end
+
+    COLUMNS = "id, job_name, queue, status, attempts, max_attempts, run_at, error_class, error_message, finished_at, claimed_by"
+    TYPES   = {Int64, String, String, String, Int64, Int64, Time, String?, String?, Time?, Int64?}
+
+    def jobs(where : String, args : Array(DB::Any), before : Int64?) : Array(Job)
+      args = args.dup
+      if before
+        where = "#{where} AND id < ?"
+        args << before
+      end
+      @store.all(@db, "SELECT #{COLUMNS} FROM slate_jobs WHERE #{where} ORDER BY id DESC LIMIT #{PAGE}", args, TYPES)
+        .map { |row| Job.new(*row) }
+    end
+
+    def detail(id : Int64) : Detail?
+      row = @store.one?(@db, "SELECT #{COLUMNS}, priority, arguments, claimed_at, created_at, updated_at, batch_id FROM slate_jobs WHERE id = ?",
+        ([id] of DB::Any), {Int64, String, String, String, Int64, Int64, Time, String?, String?, Time?, Int64?, Int64, String, Time?, Time, Time, Int64?})
+      row.try do |r|
+        Detail.new(Job.new(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10]), r[11], r[12], r[13], r[14], r[15], r[16])
+      end
+    end
+
+    def processes : Array(Process)
+      running = Hash(Int64, Int64).new(0_i64)
+      @store.all(@db, "SELECT claimed_by, count(*) FROM slate_jobs WHERE status = 'running' AND claimed_by IS NOT NULL GROUP BY claimed_by",
+        NONE, {Int64, Int64}).each { |id, count| running[id] = count }
+      @store.all(@db, "SELECT id, hostname, pid, config, last_heartbeat_at FROM slate_processes ORDER BY id", NONE,
+        {Int64, String, Int64, String, Time}).map { |row| Process.new(row[0], row[1], row[2], row[3], row[4], running[row[0]]) }
+    end
+
+    def recurring_tasks : Array({String, Time})
+      @store.all(@db, "SELECT name, last_run_at FROM slate_recurring_tasks ORDER BY name", NONE, {String, Time})
+    end
+
+    def batch_list : Array(Batch)
+      @store.all(@db, <<-SQL, NONE, {Int64, String?, Int64, Int64, Int64, Time?, Time?}).map do |row|
+        SELECT batch.id, batch.description,
+          count(CASE WHEN job.status IN (#{Store::PENDING}) THEN 1 END),
+          count(CASE WHEN job.status = 'finished' THEN 1 END),
+          count(CASE WHEN job.status IN ('failed', 'discarded') THEN 1 END),
+          batch.sealed_at, batch.finished_at
+        FROM slate_batches AS batch LEFT JOIN slate_jobs AS job ON job.batch_id = batch.id
+        GROUP BY batch.id, batch.description, batch.sealed_at, batch.finished_at
+        ORDER BY batch.id DESC LIMIT #{PAGE}
+        SQL
+        Batch.new(row[0], row[1], row[2], row[3], row[4], row[6] ? "finished" : row[5] ? "running" : "open")
+      end
+    end
+
+    # ---- pages ----
+
+    private def stats(context : HTTP::Server::Context, since : Int64?) : Nil
+      now = Time.utc
+      start = since ? Time.unix_ms(since) : now - 5.seconds
+      start = {start, now - 1.hour}.max
+      finished, failed = ended_since(start)
+      context.response.content_type = "application/json"
+      {now: now.to_unix_ms, finished: finished, failed: failed, totals: totals}.to_json(context.response)
+    end
+
+    private def queue(context : HTTP::Server::Context, name : String, before : Int64?) : Nil
+      jobs = jobs("status = 'ready' AND queue = ?", ([name] of DB::Any), before)
+      title = "Queue #{name}"
+      html(context, title, "queues") { |io| job_list(io, title, "queues/#{URI.encode_path_segment(name)}", jobs, %w(discard), before.try(&.to_s)) }
+    end
+
+    private def job(context : HTTP::Server::Context, id : Int64?) : Nil
+      detail = id.try { |value| detail(value) } || return refuse(context.response, 404, "No such job")
+      html(context, "Job #{detail.job.id}", "") { |io| job_page(io, detail) }
+    end
+
+    private def html(context : HTTP::Server::Context, title : String, tab : String, & : IO ->) : Nil
+      body = String.build { |io| yield io }
+      context.response.content_type = "text/html; charset=utf-8"
+      layout(context.response, title, tab, body)
+    end
+
+    # ---- helpers used by the templates ----
+
+    private def h(value) : String
+      HTML.escape(value.to_s)
+    end
+
+    private def url(part : String = "") : String
+      part.empty? ? (@path.empty? ? "/" : @path) : "#{@path}/#{part}"
+    end
+
+    private def local(time : Time) : String
+      time.in(@location).to_s("%Y-%m-%d %H:%M:%S")
+    end
+
+    private def ago(time : Time) : String
+      span = Time.utc - time
+      future = span < Time::Span.zero
+      span = span.abs
+      text = if span < 1.minute
+               "#{span.total_seconds.to_i}s"
+             elsif span < 1.hour
+               "#{span.total_minutes.to_i}m"
+             elsif span < 1.day
+               "#{span.total_hours.to_i}h"
+             else
+               "#{span.total_days.to_i}d"
+             end
+      future ? "in #{text}" : "#{text} ago"
+    end
+
+    private def duration(span : Time::Span?) : String
+      span = span || return "–"
+      return "#{span.total_seconds.to_i}s" if span < 1.minute
+      return "#{span.total_minutes.to_i}m #{span.seconds}s" if span < 1.hour
+      "#{span.total_hours.to_i}h #{span.minutes}m"
+    end
+
+    private def number(value : Int64) : String
+      value.format
+    end
+
+    private def short(text : String?, size : Int32 = 120) : String
+      line = (text || "").gsub(/\s+/, " ")
+      line.size > size ? "#{line[0, size]}…" : line
+    end
+
+    private def pretty_json(text : String) : String
+      JSON.parse(text).to_pretty_json
+    rescue JSON::ParseException
+      text
+    end
+
+    private def tab_counts : Hash(String, Int64)
+      totals = self.totals
+      {"busy" => totals.running, "queues" => totals.ready, "retries" => totals.retries, "scheduled" => totals.scheduled, "dead" => totals.dead}
+    end
+
+    private def layout(io : IO, title : String, tab : String, body : String) : Nil
+      counts = tab_counts
+      ECR.embed "#{__DIR__}/web/layout.ecr", io
+    end
+
+    private def dashboard(io : IO) : Nil
+      totals = self.totals
+      history = self.history
+      queues = queue_list
+      processes = self.processes
+      dead = jobs(LISTS["dead"][1], NONE, nil).first(5)
+      ECR.embed "#{__DIR__}/web/dashboard.ecr", io
+    end
+
+    private def job_list(io : IO, title : String, page : String, jobs : Array(Job), actions : Array(String), before : String?) : Nil
+      back = url(page)
+      ECR.embed "#{__DIR__}/web/jobs.ecr", io
+    end
+
+    private def job_page(io : IO, detail : Detail) : Nil
+      job = detail.job
+      actions = case job.status
+                when "failed", "discarded" then %w(retry)
+                when "scheduled"           then %w(run discard)
+                when "ready"               then %w(discard)
+                else                            [] of String
+                end
+      back = url("jobs/#{job.id}")
+      ECR.embed "#{__DIR__}/web/job.ecr", io
+    end
+
+    private def busy(io : IO) : Nil
+      processes = self.processes
+      running = jobs("status = 'running'", NONE, nil)
+      ECR.embed "#{__DIR__}/web/busy.ecr", io
+    end
+
+    private def queues(io : IO) : Nil
+      queues = queue_list
+      ECR.embed "#{__DIR__}/web/queues.ecr", io
+    end
+
+    private def recurring(io : IO) : Nil
+      tasks = recurring_tasks
+      ECR.embed "#{__DIR__}/web/recurring.ecr", io
+    end
+
+    private def batches(io : IO) : Nil
+      batches = batch_list
+      ECR.embed "#{__DIR__}/web/batches.ecr", io
+    end
+  end
+end

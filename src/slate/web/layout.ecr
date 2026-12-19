@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><%= h(title) %> · Slate</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f4f6;color:#1f2937;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif}
+a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+header{background:#172033;color:#e5e7eb}
+.bar{max-width:1200px;margin:0 auto;padding:0 20px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px;min-height:52px}
+.brand{font-weight:700;font-size:16px;color:#fff;display:flex;align-items:center;gap:8px}
+.brand:hover{text-decoration:none}
+nav{display:flex;flex-wrap:wrap;gap:2px}
+nav a{color:#cbd5e1;padding:15px 12px;font-size:13px}
+nav a:hover{color:#fff;text-decoration:none}
+nav a.on{color:#fff;background:#2b3a55}
+nav .n{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:9px;background:#334766;color:#e2e8f0;font-size:11px;text-align:center}
+nav .n.bad{background:#c2410c;color:#fff}
+main{max-width:1200px;margin:0 auto;padding:24px 20px 48px;display:flex;flex-direction:column;gap:20px}
+h1{margin:0;font-size:20px}
+h2{margin:0;font-size:15px}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden}
+.card>.head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:14px 18px;border-bottom:1px solid #eceef2}
+.pad{padding:16px 18px}
+.row{display:flex;flex-wrap:wrap;gap:20px}
+.row>*{flex:1 1 460px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.tile{background:#fff;border:1px solid #e5e7eb;border-top:3px solid #334155;border-radius:8px;padding:12px 14px;color:inherit}
+.tile:hover{text-decoration:none;border-color:#cbd5e1}
+.tile b{display:block;font-size:22px}
+.tile span{font-size:12px;color:#4b5563}
+.tile.ok{border-top-color:#1d4ed8}.tile.bad{border-top-color:#c2410c}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:separate;border-spacing:0}
+th,td{padding:12px 18px;border-bottom:1px solid #eceef2;text-align:left;vertical-align:top}
+thead th{color:#4b5563;font-weight:500;font-size:13px;background:#fafafb}
+tbody tr:last-child td,tbody tr:last-child th{border-bottom:0}
+tbody th{font-weight:400}
+.num{text-align:right;white-space:nowrap}
+.muted{color:#4b5563;font-size:12.5px}
+.err{color:#9a3412;font-weight:500}
+.slow{color:#9a3412;font-weight:600}
+.empty{padding:28px 18px;color:#4b5563;text-align:center}
+.actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+form.inline{display:inline}
+.btn{min-height:36px;padding:0 14px;border:1px solid #d1d5db;background:#fff;color:#1f2937;border-radius:6px;font:inherit;font-size:13px;cursor:pointer}
+.btn:hover{background:#f9fafb}
+.btn.primary{border-color:#1d4ed8;color:#1d4ed8}
+.btn.solid{border-color:#1d4ed8;background:#1d4ed8;color:#fff;font-weight:600}
+.btn.solid:hover{background:#1e40af}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#eef2f7;color:#334155}
+.pill.failed,.pill.discarded{background:#fde8de;color:#9a3412}
+.pill.running{background:#dbeafe;color:#1e3a8a}
+.pill.finished{background:#dcfce7;color:#14532d}
+.legend{display:flex;gap:14px;font-size:12px;color:#4b5563}
+.legend i{display:inline-block;width:10px;height:3px;vertical-align:middle;margin-right:4px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 20px;margin:0}
+dt{color:#4b5563}dd{margin:0;min-width:0;overflow-wrap:anywhere}
+pre{margin:0;padding:14px 18px;background:#f8fafc;overflow-x:auto;font-size:12.5px}
+.pager{display:flex;justify-content:flex-end}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="brand" href="<%= h(url) %>"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><rect x="3" y="10" width="18" height="5" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>Slate</a>
+    <nav aria-label="Sections">
+      <% TABS.each do |key, label| %><a href="<%= h(url(key)) %>"<%= key == tab ? %( class="on" aria-current="page") : "" %>><%= label %><% if (count = counts[key]?) %><span class="n<%= key == "dead" && count > 0 ? " bad" : "" %>"><%= number(count) %></span><% end %></a><% end %>
+    </nav>
+  </div>
+</header>
+<main>
+<%= body %>
+</main>
+</body>
+</html>

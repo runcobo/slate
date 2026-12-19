@@ -88,21 +88,44 @@ module Slate
     end
 
     private def retry(args : Array(String)) : Nil
+      count = retry_jobs(args == ["--all"] ? nil : ids(args))
+      @output.puts "Retrying #{count} job#{count == 1 ? "" : "s"}"
+    end
+
+    private def discard(args : Array(String)) : Nil
+      count = discard_jobs(ids(args))
+      @output.puts "Discarded #{count} job#{count == 1 ? "" : "s"}"
+    end
+
+    # Runs failed or discarded jobs again from their first attempt: these ids, or all of
+    # them with nil. Returns how many.
+    def retry_jobs(ids : Array(Int64)?) : Int64
+      return 0_i64 if ids && ids.empty?
       now = Time.utc
-      ids = args == ["--all"] ? nil : ids(args)
       filter = ids ? " AND id IN (#{ids.join(", ")})" : ""
       count = @store.changed(@db, "UPDATE slate_jobs SET status = 'ready', attempts = 0, run_at = ?, claimed_by = NULL, " \
                                   "claimed_at = NULL, finished_at = NULL, updated_at = ? WHERE status IN ('failed', 'discarded')#{filter}",
         [now, now] of DB::Any)
       @store.notify(@db, Group::ALL) if count > 0
-      @output.puts "Retrying #{count} job#{count == 1 ? "" : "s"}"
+      count
     end
 
-    private def discard(args : Array(String)) : Nil
+    # Discards scheduled or ready jobs. Returns how many.
+    def discard_jobs(ids : Array(Int64)) : Int64
+      return 0_i64 if ids.empty?
       now = Time.utc
-      count = @store.changed(@db, "UPDATE slate_jobs SET status = 'discarded', finished_at = ?, updated_at = ? " \
-                                  "WHERE status IN ('scheduled', 'ready') AND id IN (#{ids(args).join(", ")})", [now, now] of DB::Any)
-      @output.puts "Discarded #{count} job#{count == 1 ? "" : "s"}"
+      @store.changed(@db, "UPDATE slate_jobs SET status = 'discarded', finished_at = ?, updated_at = ? " \
+                          "WHERE status IN ('scheduled', 'ready') AND id IN (#{ids.join(", ")})", [now, now] of DB::Any)
+    end
+
+    # Makes scheduled jobs (retries included) ready now, keeping their attempts. Returns how many.
+    def run_now(ids : Array(Int64)) : Int64
+      return 0_i64 if ids.empty?
+      now = Time.utc
+      count = @store.changed(@db, "UPDATE slate_jobs SET status = 'ready', run_at = ?, updated_at = ? " \
+                                  "WHERE status = 'scheduled' AND id IN (#{ids.join(", ")})", [now, now] of DB::Any)
+      @store.notify(@db, Group::ALL) if count > 0
+      count
     end
 
     private def prune(args : Array(String)) : Nil
