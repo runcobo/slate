@@ -7,6 +7,7 @@ module Slate
       _create_slate.sql
       _add_slate_unique_and_recurring.sql
       _add_slate_batches.sql
+      _add_slate_context.sql
     )
 
     SQL = {
@@ -14,16 +15,19 @@ module Slate
         {{ read_file("#{__DIR__}/sql/postgresql/1_create_slate.sql") }},
         {{ read_file("#{__DIR__}/sql/postgresql/2_add_slate_unique_and_recurring.sql") }},
         {{ read_file("#{__DIR__}/sql/postgresql/3_add_slate_batches.sql") }},
+        {{ read_file("#{__DIR__}/sql/postgresql/4_add_slate_context.sql") }},
       ],
       Engine::Mysql => [
         {{ read_file("#{__DIR__}/sql/mysql/1_create_slate.sql") }},
         {{ read_file("#{__DIR__}/sql/mysql/2_add_slate_unique_and_recurring.sql") }},
         {{ read_file("#{__DIR__}/sql/mysql/3_add_slate_batches.sql") }},
+        {{ read_file("#{__DIR__}/sql/mysql/4_add_slate_context.sql") }},
       ],
       Engine::Sqlite => [
         {{ read_file("#{__DIR__}/sql/sqlite/1_create_slate.sql") }},
         {{ read_file("#{__DIR__}/sql/sqlite/2_add_slate_unique_and_recurring.sql") }},
         {{ read_file("#{__DIR__}/sql/sqlite/3_add_slate_batches.sql") }},
+        {{ read_file("#{__DIR__}/sql/sqlite/4_add_slate_context.sql") }},
       ],
     }
 

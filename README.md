@@ -28,6 +28,7 @@ The tables come as migrations in [`src/slate/sql`](src/slate/sql), one set per e
 | `1_create_slate.sql` | The `slate_jobs` and `slate_processes` tables |
 | `2_add_slate_unique_and_recurring.sql` | Unique keys and the `slate_recurring_tasks` table |
 | `3_add_slate_batches.sql` | The `slate_batches` table |
+| `4_add_slate_context.sql` | The jobs' `context` column |
 
 - In a [Runcobo](https://github.com/runcobo/runcobo) project, `bin/cobo add queue` copies the steps the project lacks into `db/migrations` with the current time and writes `src/worker.cr`. Run it again after updating the shard.
 - Elsewhere, `Slate::Migrations.install("db/migrations", Slate::Engine::Postgresql)` does the same for the migrations, or copy the files into your migration tool.
@@ -281,6 +282,25 @@ end
 ```
 
 The run's fiber may still be going while `on_interrupted` runs; errors raised in it are logged and ignored.
+
+## Carry the request's context
+
+A job runs later, in the worker's own fiber, so nothing set while it was enqueued reaches it by itself. Slate stores a small context with each job instead:
+
+- **The request ID comes along on its own.** When `Log.context` has a `request_id` at enqueue, as it does inside a [Runcobo](https://github.com/runcobo/runcobo) request, the job's log lines carry the same `request_id`. A job enqueued by another job passes it on.
+- **Add other values with `Slate.capture_context`.** The block runs at each enqueue; the job reads the values back with `context`, typically in `around_perform`:
+
+```crystal [src/jobs/worker.cr]
+Slate.capture_context { |context| context["locale"] = I18n.locale }
+
+class Blog::Worker < Slate::Worker
+  def around_perform(job : Slate::Job, & : -> Nil) : Nil
+    I18n.with_locale(job.context["locale"]? || I18n.default_locale) { yield }
+  end
+end
+```
+
+Values are strings, stored as JSON in `slate_jobs.context`; keep them short, such as an ID or a locale, not a record. Jobs stored before step 4 have an empty context.
 
 ## Run inside the web process
 

@@ -408,11 +408,15 @@ module Slate
     private def execute(claimed : Claimed) : Nil
       job = Slate.instantiate(claimed.job_name)
       started = Time.instant
+      context = Slate.parse_context(claimed.context)
       ::Log.with_context(job_id: claimed.id, job_name: claimed.job_name, attempt: claimed.attempts) do
+        if request_id = context["request_id"]?
+          ::Log.context.set(request_id: request_id)
+        end
         begin
           raise UnknownJobError.new("No job class is named #{claimed.job_name}") unless job
           job = @worker.build_job(job)
-          job.__context(claimed.id, claimed.attempts, claimed.queue, claimed.enqueued_at)
+          job.__context(claimed.id, claimed.attempts, claimed.queue, claimed.enqueued_at, context)
           current = job
           track(current) do
             @worker.around_perform(current) do

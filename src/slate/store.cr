@@ -32,7 +32,7 @@ module Slate
 
   # :nodoc:
   record Claimed, id : Int64, job_name : String, queue : String, priority : Int64,
-    arguments : String, attempts : Int32, max_attempts : Int32, enqueued_at : Time
+    arguments : String, attempts : Int32, max_attempts : Int32, enqueued_at : Time, context : String? = nil
 
   # :nodoc:
   # The queue's SQL for one engine. Statements use `?` placeholders, numbered for
@@ -78,10 +78,11 @@ module Slate
 
     # Inserts a job; nil when a unique job with the same key is not finished yet.
     def enqueue(e : Executor, job_name : String, queue : String, priority : Int64, arguments : String, status : String,
-                run_at : Time, max_attempts : Int64, unique_key : String?, batch_id : Int64?, now : Time) : Int64?
-      columns = "job_name, queue, priority, arguments, status, run_at, attempts, max_attempts, unique_key, batch_id, created_at, updated_at"
-      values = "?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?"
-      args = args(job_name, queue, priority, arguments, status, run_at, max_attempts, unique_key, batch_id, now, now)
+                run_at : Time, max_attempts : Int64, unique_key : String?, batch_id : Int64?, now : Time,
+                context : String? = nil) : Int64?
+      columns = "job_name, queue, priority, arguments, status, run_at, attempts, max_attempts, unique_key, batch_id, context, created_at, updated_at"
+      values = "?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?"
+      args = args(job_name, queue, priority, arguments, status, run_at, max_attempts, unique_key, batch_id, context, now, now)
       case @engine
       in .postgresql?
         one?(e, "INSERT INTO slate_jobs (#{columns}) VALUES (#{values}) " \
@@ -106,11 +107,11 @@ module Slate
         args(job_name, unique_key), {Int64, String, Time}).first?
     end
 
-    CLAIMED = "id, job_name, queue, priority, arguments, attempts, max_attempts, created_at"
+    CLAIMED = "id, job_name, queue, priority, arguments, attempts, max_attempts, created_at, context"
 
     def claim(db : DB::Database, queue : String, limit : Int64, process_id : Int64, now : Time) : Array(Claimed)
-      rows = [] of {Int64, String, String, Int64, String, Int64, Int64, Time}
-      types = {Int64, String, String, Int64, String, Int64, Int64, Time}
+      rows = [] of {Int64, String, String, Int64, String, Int64, Int64, Time, String?}
+      types = {Int64, String, String, Int64, String, Int64, Int64, Time, String?}
       mark = "status = 'running', attempts = attempts + 1, claimed_by = ?, claimed_at = ?, updated_at = ?"
       case @engine
       in .postgresql?
@@ -135,7 +136,7 @@ module Slate
           rows = all(c, "SELECT #{CLAIMED} FROM slate_jobs WHERE id IN (#{marks(ids.size)})", ids.map(&.as(DB::Any)), types)
         end
       end
-      rows.map { |row| Claimed.new(row[0], row[1], row[2], row[3], row[4], row[5].to_i32, row[6].to_i32, row[7]) }
+      rows.map { |row| Claimed.new(row[0], row[1], row[2], row[3], row[4], row[5].to_i32, row[6].to_i32, row[7], row[8]) }
         .sort_by! { |job| {job.priority, job.id} }
     end
 

@@ -54,9 +54,10 @@ module Slate
     if unique_key && unique_key.size > MAX_UNIQUE_KEY
       raise ArgumentError.new("#{job_name}: unique key is longer than #{MAX_UNIQUE_KEY} characters")
     end
+    context = Slate.current_context
     3.times do
       inserted = store.enqueue(e, job_name, queue, (options.priority || job_class.priority).to_i64, arguments, status,
-        run_at, job_class.max_attempts.to_i64, unique_key, options.batch_id, now)
+        run_at, job_class.max_attempts.to_i64, unique_key, options.batch_id, now, context)
       if inserted
         # PostgreSQL wakes listening workers; the notice is delivered when the transaction commits.
         store.notify(e, queue) if status == "ready"

@@ -3,6 +3,7 @@ require "./spec_helper"
 # Jobs used only by these specs.
 module QueueSpec
   class_property log = [] of String
+  class_property locale : String? = nil
 
   abstract class BaseJob < Slate::Job
     getter! prefix : String
@@ -38,6 +39,13 @@ module QueueSpec
 
     def perform(label : String, count : Int64 = 1_i64, tags : Array(String) = [] of String)
       QueueSpec.log << "#{prefix}:#{label}:#{count}:#{tags.join('|')}:#{attempt}"
+    end
+  end
+
+  class ContextJob < Slate::Job
+    def perform(label : String)
+      logged = ::Log.context.metadata[:request_id]?.try(&.as_s?)
+      QueueSpec.log << "#{label}:#{context["request_id"]?}:#{context["locale"]?}:#{logged}"
     end
   end
 
@@ -170,6 +178,8 @@ end
 # Placeholder for hand-written SQL: PostgreSQL numbers them, MySQL and SQLite use ?.
 PH = TEST_ENGINE.postgresql? ? "$1" : "?"
 
+Slate.capture_context { |context| QueueSpec.locale.try { |locale| context["locale"] = locale } }
+
 describe "Slate" do
   before_each do
     TEST_DB.exec "DELETE FROM slate_jobs"
@@ -194,6 +204,18 @@ describe "Slate" do
     Slate::Testing.perform_enqueued(TEST_DB, QueueSpec::Worker.new).should eq(1)
     QueueSpec.log.should eq(["injected:kept:2:a|b:1"])
     job_rows.should eq([{"QueueSpec::RecordJob", "finished", 1_i64, ""}])
+  end
+
+  it "carries the request ID and captured values from enqueue to the run" do
+    QueueSpec.locale = "zh-CN"
+    ::Log.with_context(request_id: "req-1") { QueueSpec::ContextJob.enqueue(TEST_DB, label: "request") }
+    QueueSpec.locale = nil
+    QueueSpec::ContextJob.enqueue(TEST_DB, label: "script")
+    TEST_DB.scalar("SELECT context FROM slate_jobs WHERE arguments LIKE '%script%'").should be_nil
+
+    Slate::Testing.perform_enqueued(TEST_DB, QueueSpec::Worker.new).should eq(2)
+    QueueSpec.log.sort.should eq(["request:req-1:zh-CN:req-1", "script:::"])
+    ::Log.context.metadata[:request_id]?.should be_nil
   end
 
   it "captures enqueued jobs with typed arguments" do
