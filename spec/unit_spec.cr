@@ -217,3 +217,12 @@ describe Slate::Setup do
     end
   end
 end
+
+describe "Slate.parse_context" do
+  it "reads a stored context and treats a missing or broken one as empty" do
+    Slate.parse_context(%({"request_id":"r1","locale":"en"})).should eq({"request_id" => "r1", "locale" => "en"})
+    Slate.parse_context(nil).should be_empty
+    Slate.parse_context("not json").should be_empty
+    Slate.parse_context(%({"count":1})).should be_empty
+  end
+end
