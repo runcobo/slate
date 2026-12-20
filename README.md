@@ -300,7 +300,7 @@ class Blog::Worker < Slate::Worker
 end
 ```
 
-Values are strings, stored as JSON in `slate_jobs.context`; keep them short, such as an ID or a locale, not a record. Jobs stored before step 4 have an empty context.
+Values are strings, stored as JSON in `slate_jobs.context`; keep them short, such as an ID or a locale, not a record.
 
 ## Run inside the web process
 

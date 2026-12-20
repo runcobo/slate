@@ -27,7 +27,7 @@ module Slate
     getter queue_name : String = DEFAULT_QUEUE
     getter enqueued_at : Time = Time::UNIX_EPOCH
     # Values captured when the job was enqueued: `request_id`, and what
-    # `Slate.capture_context` adds. Empty for jobs stored before Slate 0.4.
+    # `Slate.capture_context` adds.
     getter context : Context = Context.new
 
     # :nodoc:
