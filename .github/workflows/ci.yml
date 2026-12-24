@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  # Weekly, Monday 02:00 UTC, to notice when a new Crystal release breaks something.
+  schedule:
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spec:
+    name: Spec (${{ matrix.database }}, Crystal ${{ matrix.crystal }})
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgresql, mysql]
+        crystal: ["1.22.0", latest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1
+        with:
+          crystal: ${{ matrix.crystal }}
+      - name: Install SQLite
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - name: Start PostgreSQL
+        if: matrix.database == 'postgresql'
+        run: |
+          docker run -d --name db -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=slate_test postgres:16
+          timeout 60 sh -c 'until docker exec db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+          echo "DATABASE_URL=postgres://postgres:postgres@127.0.0.1/slate_test" >> "$GITHUB_ENV"
+      # crystal-mysql can't sign in with caching_sha2_password, MySQL's default.
+      - name: Start MySQL
+        if: matrix.database == 'mysql'
+        run: |
+          docker run -d --name db -p 3306:3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=slate_test mysql:8.4 \
+            --mysql-native-password=ON --authentication-policy=mysql_native_password
+          timeout 90 sh -c 'until docker exec db mysqladmin ping -h 127.0.0.1 --silent; do sleep 1; done'
+          echo "DATABASE_URL=mysql://root@127.0.0.1/slate_test" >> "$GITHUB_ENV"
+      - run: shards install
+      - run: crystal spec
+
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1
+        with:
+          crystal: latest
+      - run: crystal tool format --check src spec
