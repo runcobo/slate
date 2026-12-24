@@ -90,6 +90,9 @@ module Slate
     # Rows per upkeep statement.
     BATCH = Store::BATCH.to_i64
 
+    # How long claims and enqueues in progress may take at shutdown.
+    SETTLE_TIMEOUT = 5.seconds
+
     getter process_id : Int64? = nil
 
     # Jobs running per group. A class, because Atomic is a struct and would be copied out of the array.
@@ -106,6 +109,8 @@ module Slate
     end
 
     @busy : Array(Counter)
+    # Loops claiming or enqueueing jobs right now, which shutdown waits for.
+    @working = Counter.new
     # Jobs being performed, for `Job#on_interrupted` at shutdown.
     @running = [] of Job
     @running_lock = Mutex.new
@@ -166,6 +171,7 @@ module Slate
     def shutdown : Nil
       @halt.close
       @close_listener.try &.call
+      settle
       deadline = Time.instant + @shutdown_timeout
       while busy > 0 && Time.instant < deadline
         sleep 20.milliseconds
@@ -211,6 +217,25 @@ module Slate
       if id = process_id
         @store.deregister_process(@db, id)
         @process_id = nil
+      end
+    end
+
+    # Runs a loop's work on the queue, unless the runner is stopping.
+    private def working(&) : Nil
+      @working.add(1)
+      begin
+        yield unless stopping?
+      ensure
+        @working.add(-1)
+      end
+    end
+
+    # Lets work in progress end. Without this, jobs of a claim that returns too late would
+    # stay `running` with no process, and jobs could be enqueued after the shutdown.
+    private def settle : Nil
+      deadline = Time.instant + SETTLE_TIMEOUT
+      while @working.get > 0 && Time.instant < deadline
+        sleep 5.milliseconds
       end
     end
 
@@ -263,8 +288,9 @@ module Slate
       group = @groups[index]
       until stopping?
         begin
-          free = group.concurrency - @busy[index].get
-          if free > 0
+          working do
+            free = group.concurrency - @busy[index].get
+            next if free <= 0
             claim(group, free).each do |job|
               @busy[index].add(1)
               spawn(name: "runcobo.queue.job") do
@@ -306,12 +332,12 @@ module Slate
     private def maintenance_loop : Nil
       until stopping?
         begin
-          wake_all if promote(Time.utc) > 0
+          working { wake_all if promote(Time.utc) > 0 }
         rescue error
           Log.error(exception: error) { "Making scheduled jobs ready failed" }
         end
         begin
-          wake_all if check_batches > 0
+          working { wake_all if check_batches > 0 }
         rescue error
           Log.error(exception: error) { "Checking batches failed" }
         end
@@ -333,7 +359,7 @@ module Slate
         @recurring.each_with_index do |task, index|
           next if due[index] > now
           begin
-            enqueue_recurring(task, due[index])
+            working { enqueue_recurring(task, due[index]) }
             due[index] = task.schedule.next_after(now)
           rescue error
             Log.error(exception: error) { "Enqueueing recurring #{task.name} failed" }

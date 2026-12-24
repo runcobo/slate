@@ -492,6 +492,21 @@ describe "Slate" do
     QueueSpec.log.should eq(["interrupted:true", "shutdown"])
   end
 
+  it "leaves no job running when it stops while claiming" do
+    20.times do
+      runner = Slate.runner(TEST_DB, worker: QueueSpec::Worker.new, poll_interval: 5.milliseconds,
+        trap_signals: false, env: {} of String => String)
+      QueueSpec::RecordJob.enqueue(TEST_DB, label: "claimed")
+      runner.start
+      # The row changes before the claim returns to the runner.
+      until job_rows.last[1] != "ready"
+        Fiber.yield
+      end
+      runner.shutdown
+      job_rows.last[1].should_not eq("running")
+    end
+  end
+
   it "puts back the jobs of a dead process and fails the ones out of attempts" do
     old = Time.utc - 1.hour
     store = Slate::Store.for(TEST_DB)
